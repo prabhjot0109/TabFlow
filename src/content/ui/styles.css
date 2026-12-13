@@ -335,6 +335,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 10px 14px 4px 14px;
   flex-shrink: 0;
   border: none;
@@ -349,12 +350,102 @@
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tab-flow-groups-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+  margin-bottom: -2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.tab-flow-groups-bar.hidden {
+  display: none;
+}
+
+.tab-flow-groups-bar::-webkit-scrollbar {
+  height: 3px;
+}
+
+.tab-flow-groups-bar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tab-flow-groups-bar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 100px;
+}
+
+.group-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  max-width: 130px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  background: var(--group-filter-bg, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--group-filter-border, rgba(255, 255, 255, 0.2));
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.group-filter-btn:hover,
+.group-filter-btn.active {
+  color: var(--text-primary);
+}
+
+.group-filter-btn.active {
+  box-shadow: 0 0 0 1px var(--group-filter-border, rgba(255, 255, 255, 0.35));
+}
+
+.group-filter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--group-filter-color, currentColor);
+  flex-shrink: 0;
+}
+
+.group-filter-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-color-scheme: light) {
+  .tab-flow-groups-bar {
+    scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+  }
+
+  .tab-flow-groups-bar::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.18);
+  }
 }
 
 .tab-flow-header-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .tab-flow-media-bar {

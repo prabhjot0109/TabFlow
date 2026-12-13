@@ -13,6 +13,7 @@ export interface State {
   quickSwitchTabs: Tab[];
   viewMode: "active" | "recent";
   mediaFilterActive: boolean;
+  selectedGroupId: number | null;
   recentItems: Tab[];
   groups: Group[];
   host: HTMLElement | null;
@@ -27,6 +28,7 @@ export interface State {
     helpText?: HTMLElement | null;
     sectionTitle?: HTMLElement | null;
     tabHint?: HTMLElement | null;
+    groupsBar?: HTMLElement | null;
     mediaBar?: HTMLElement | null;
     noticeBar?: HTMLElement | null;
   };
@@ -71,6 +73,7 @@ export const state: State = {
   quickSwitchTabs: [],
   viewMode: "active",
   mediaFilterActive: false,
+  selectedGroupId: null,
   recentItems: [],
   groups: [],
   host: null,
@@ -86,6 +89,7 @@ export const state: State = {
     searchWrap: null,
     sectionTitle: null,
     tabHint: null,
+    groupsBar: null,
     mediaBar: null,
     noticeBar: null,
   },

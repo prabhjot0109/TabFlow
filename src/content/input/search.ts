@@ -1,9 +1,11 @@
 import { state } from "../state";
 import {
-  isTabMediaCandidate,
+  getActiveBaseTabs,
+  getActiveSectionTitle,
   renderHelpText,
   switchToActive,
   switchToRecent,
+  syncGroupsToolbar,
   syncMediaToolbar,
 } from "../actions";
 import {
@@ -253,6 +255,7 @@ export function handleSearch(e: Event) {
       // This is more reliable than tracking history ourselves
       const historyData = getNavigationHistory();
       log("[Tab Flow] Navigation API history:", historyData);
+      syncGroupsToolbar();
       syncMediaToolbar();
       renderHistoryView(historyData);
       return;
@@ -288,6 +291,7 @@ export function handleSearch(e: Event) {
       if (state.domCache.sectionTitle) {
         state.domCache.sectionTitle.textContent = "Web Search";
       }
+      syncGroupsToolbar();
       syncMediaToolbar();
       resetGridScroll();
       renderTabsStandard(state.filteredTabs);
@@ -301,13 +305,9 @@ export function handleSearch(e: Event) {
 
     // Reset section title to default based on view mode
     if (state.domCache.sectionTitle) {
-      state.domCache.sectionTitle.textContent =
-        state.viewMode === "recent"
-          ? "Recently Closed"
-          : state.mediaFilterActive
-            ? "Media Tabs"
-            : "Opened Tabs";
+      state.domCache.sectionTitle.textContent = getActiveSectionTitle();
     }
+    syncGroupsToolbar();
     syncMediaToolbar();
 
     // '.' quick toggle
@@ -326,8 +326,8 @@ export function handleSearch(e: Event) {
     }
 
     const baseTabs =
-      state.viewMode === "active" && state.mediaFilterActive
-        ? state.currentTabs.filter(isTabMediaCandidate)
+      state.viewMode === "active"
+        ? getActiveBaseTabs(state.currentTabs)
         : state.currentTabs;
 
     if (!query) {

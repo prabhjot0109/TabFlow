@@ -5,7 +5,9 @@ import {
   hideOverlayNotice,
   pauseAllMediaTabs,
   setViewMode,
+  syncGroupsToolbar,
   syncMediaToolbar,
+  toggleGroupFilter,
   toggleMediaFilter,
   toggleMuteAllMediaTabs,
 } from "../actions";
@@ -448,6 +450,11 @@ export function createOverlay() {
   const headerActions = document.createElement("div");
   headerActions.className = "tab-flow-header-actions";
 
+  const groupsBar = document.createElement("div");
+  groupsBar.className = "tab-flow-groups-bar hidden";
+  groupsBar.setAttribute("role", "group");
+  groupsBar.setAttribute("aria-label", "Filter by tab group");
+
   const mediaBar = document.createElement("div");
   mediaBar.className = "tab-flow-media-bar hidden";
 
@@ -484,6 +491,7 @@ export function createOverlay() {
   headerActions.appendChild(viewToggle);
 
   sectionHeader.appendChild(sectionTitle);
+  sectionHeader.appendChild(groupsBar);
   sectionHeader.appendChild(headerActions);
   container.appendChild(sectionHeader);
 
@@ -528,6 +536,30 @@ export function createOverlay() {
 
   // Event delegation for tab clicks (single listener)
   grid.addEventListener("click", handleGridClick);
+
+  // Tab group filter pills (click to filter, mouse wheel to scroll horizontally)
+  groupsBar.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest(
+      ".group-filter-btn"
+    ) as HTMLButtonElement | null;
+    if (!btn) return;
+    const groupId = Number.parseInt(btn.dataset.groupId || "", 10);
+    if (!Number.isNaN(groupId)) {
+      toggleGroupFilter(groupId);
+    }
+  });
+
+  groupsBar.addEventListener(
+    "wheel",
+    (e) => {
+      if (groupsBar.scrollWidth <= groupsBar.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        groupsBar.scrollLeft += e.deltaY;
+      }
+    },
+    { passive: false }
+  );
 
   // Media toolbar actions (Media filter, Pause all, Mute/Unmute all)
   mediaBar.addEventListener("click", (e) => {
@@ -584,6 +616,7 @@ export function createOverlay() {
     helpText,
     sectionTitle,
     tabHint,
+    groupsBar,
     mediaBar,
     noticeBar,
   };
@@ -629,6 +662,7 @@ export function showTabFlow(
   state.webSearch.active = false;
   state.history.active = false;
   state.mediaFilterActive = false;
+  state.selectedGroupId = null;
 
   createOverlay();
   hideOverlayNotice();
@@ -650,6 +684,7 @@ export function showTabFlow(
   state.groups = groups;
   state.filteredTabs = tabs;
   setViewMode("active");
+  syncGroupsToolbar();
   syncMediaToolbar();
 
   // Clear any leftover mode styling from prior session
