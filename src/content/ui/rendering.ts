@@ -185,6 +185,11 @@ const SVG_NEXT_TEMPLATE = createSVGTemplate([
   { tag: "line", attrs: { x1: "19", y1: "5", x2: "19", y2: "19" } }
 ]);
 
+const SVG_CLOSE_TEMPLATE = createSVGTemplate([
+  { tag: "line", attrs: { x1: "18", y1: "6", x2: "6", y2: "18" } },
+  { tag: "line", attrs: { x1: "6", y1: "6", x2: "18", y2: "18" } }
+]);
+
 // Helper to clone SVG template (safer than innerHTML)
 function cloneSVG(template: SVGSVGElement): SVGSVGElement {
   return template.cloneNode(true) as SVGSVGElement;
@@ -207,6 +212,10 @@ export function createMediaIcon(
     case "next":
       return cloneSVG(SVG_NEXT_TEMPLATE);
   }
+}
+
+export function createCloseIcon(): SVGSVGElement {
+  return cloneSVG(SVG_CLOSE_TEMPLATE);
 }
 
 // Create media control button with DOM API (no innerHTML)

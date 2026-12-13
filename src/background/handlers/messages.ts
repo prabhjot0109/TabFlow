@@ -32,6 +32,7 @@ type MessageAction =
   | "restoreSession"
   | "switchToTab"
   | "closeTab"
+  | "closeTabs"
   | "duplicateTab"
   | "toggleMute"
   | "togglePlayPause"
@@ -63,6 +64,7 @@ type IncomingMessage =
   | { action: "restoreSession"; sessionId?: string }
   | { action: "switchToTab"; tabId?: number }
   | { action: "closeTab"; tabId?: number }
+  | { action: "closeTabs"; tabIds?: number[] }
   | { action: "duplicateTab"; tabId?: number }
   | { action: "toggleMute"; tabId?: number }
   | { action: "togglePlayPause"; tabId?: number }
@@ -97,6 +99,7 @@ const MESSAGE_ACTIONS: ReadonlySet<MessageAction> = new Set([
   "restoreSession",
   "switchToTab",
   "closeTab",
+  "closeTabs",
   "duplicateTab",
   "toggleMute",
   "togglePlayPause",
@@ -296,6 +299,68 @@ export async function handleMessage(
           sendResponse({ success: false, error: getErrorMessage(error) });
         }
         break;
+
+      case "closeTabs": {
+        const requestedIds = Array.isArray(parsedRequest.tabIds)
+          ? Array.from(
+              new Set(
+                parsedRequest.tabIds.filter(
+                  (id): id is number =>
+                    typeof id === "number" && Number.isInteger(id) && id > 0,
+                ),
+              ),
+            )
+          : [];
+        if (requestedIds.length === 0) {
+          sendResponse({ success: false, error: "No valid tab IDs provided" });
+          return;
+        }
+        try {
+          const checks = await Promise.all(
+            requestedIds.map(async (id) => ({
+              id,
+              exists: Boolean(await chrome.tabs.get(id).catch(() => null)),
+            })),
+          );
+          const existingIds = checks
+            .filter((entry) => entry.exists)
+            .map((entry) => entry.id);
+          const missingTabIds = checks
+            .filter((entry) => !entry.exists)
+            .map((entry) => entry.id);
+
+          let closedTabIds: number[] = [];
+          if (existingIds.length > 0) {
+            try {
+              await chrome.tabs.remove(existingIds);
+              closedTabIds = existingIds;
+            } catch {
+              const individualResults = await Promise.allSettled(
+                existingIds.map(async (id) => {
+                  await chrome.tabs.remove(id);
+                  return id;
+                }),
+              );
+              closedTabIds = individualResults
+                .filter(
+                  (res): res is PromiseFulfilledResult<number> =>
+                    res.status === "fulfilled",
+                )
+                .map((res) => res.value);
+            }
+          }
+
+          sendResponse({
+            success: closedTabIds.length > 0 || missingTabIds.length > 0,
+            closedTabIds,
+            missingTabIds,
+          });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to close tabs:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
 
 
       case "duplicateTab":

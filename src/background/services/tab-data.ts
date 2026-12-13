@@ -35,6 +35,7 @@ function toSharedTab(
     screenshot: screenshotData,
     pinned: tab.pinned,
     index: tab.index,
+    lastAccessed: typeof tab.lastAccessed === "number" ? tab.lastAccessed : undefined,
     active: tab.active,
     audible: tab.audible,
     isPlaying,

@@ -34,6 +34,7 @@ export interface Tab {
   isWebSearch?: boolean;
   searchQuery?: string;
   index?: number;
+  lastAccessed?: number;
 }
 
 export interface Group {

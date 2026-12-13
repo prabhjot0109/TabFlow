@@ -1,14 +1,17 @@
 import { state, type Group, type Tab, type WindowInfo } from "../state";
 import { SHADOW_CSS, SHADOW_HOST_ID } from "./styles";
 import {
+  closeDuplicateTabs,
   closeOverlay,
   hideOverlayNotice,
   pauseAllMediaTabs,
   setViewMode,
   setWindowScope,
+  syncDuplicatesToolbar,
   syncGroupsToolbar,
   syncMediaToolbar,
   syncWindowToolbar,
+  toggleDuplicatesFilter,
   toggleGroupFilter,
   toggleMediaFilter,
   toggleMuteAllMediaTabs,
@@ -493,8 +496,14 @@ export function createOverlay() {
   const mediaBar = document.createElement("div");
   mediaBar.className = "tab-flow-media-bar hidden";
 
+  const duplicatesBar = document.createElement("div");
+  duplicatesBar.className = "tab-flow-duplicates-bar hidden";
+  duplicatesBar.setAttribute("role", "group");
+  duplicatesBar.setAttribute("aria-label", "Duplicate tabs");
+
   footerLeft.appendChild(windowBar);
   footerLeft.appendChild(mediaBar);
+  footerLeft.appendChild(duplicatesBar);
 
   const footerRight = document.createElement("div");
   footerRight.className = "tab-flow-footer-right";
@@ -634,6 +643,20 @@ export function createOverlay() {
     }
   });
 
+  // Duplicates toolbar actions (toggle duplicate filter or close duplicate tabs)
+  duplicatesBar.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest(
+      "button[data-action]"
+    ) as HTMLButtonElement | null;
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === "toggle-duplicates-filter") {
+      toggleDuplicatesFilter();
+    } else if (action === "close-duplicates") {
+      closeDuplicateTabs();
+    }
+  });
+
   // View toggle click handlers
   viewToggle.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest(
@@ -675,6 +698,7 @@ export function createOverlay() {
     groupsBar,
     windowBar,
     mediaBar,
+    duplicatesBar,
     noticeBar,
   };
 
@@ -723,6 +747,7 @@ export function showTabFlow(
   state.webSearch.active = false;
   state.history.active = false;
   state.mediaFilterActive = false;
+  state.duplicatesFilterActive = false;
   state.selectedGroupId = null;
   state.windowScope = "all";
 
@@ -760,6 +785,7 @@ export function showTabFlow(
   syncWindowToolbar();
   syncGroupsToolbar();
   syncMediaToolbar();
+  syncDuplicatesToolbar();
 
   // Clear any leftover mode styling from prior session
   if (state.domCache?.grid) {

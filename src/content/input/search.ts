@@ -3,6 +3,7 @@ import {
   getActiveSectionTitle,
   switchToActive,
   switchToRecent,
+  syncDuplicatesToolbar,
   syncGroupsToolbar,
   syncMediaToolbar,
   syncWindowToolbar,
@@ -253,6 +254,7 @@ export function handleSearch(e: Event) {
       syncWindowToolbar();
       syncGroupsToolbar();
       syncMediaToolbar();
+      syncDuplicatesToolbar();
       renderHistoryView(historyData);
       return;
     }
@@ -290,6 +292,7 @@ export function handleSearch(e: Event) {
       syncWindowToolbar();
       syncGroupsToolbar();
       syncMediaToolbar();
+      syncDuplicatesToolbar();
       resetGridScroll();
       renderTabsStandard(state.filteredTabs);
       return;
@@ -321,6 +324,8 @@ export function handleSearch(e: Event) {
         windowScope: state.windowScope,
         selectedGroupId: state.selectedGroupId,
         mediaFilterActive: state.mediaFilterActive,
+        duplicatesFilterActive: state.duplicatesFilterActive,
+        activeTabId: state.activeTabId,
         query,
       });
     } else {
@@ -351,6 +356,7 @@ export function handleSearch(e: Event) {
     syncWindowToolbar();
     syncGroupsToolbar();
     syncMediaToolbar();
+    syncDuplicatesToolbar();
 
     state.selectedIndex = 0;
     resetGridScroll();

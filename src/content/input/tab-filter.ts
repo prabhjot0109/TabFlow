@@ -114,17 +114,133 @@ export function fuzzyMatch(text: string | null | undefined, query: string) {
   return { match: true, score: Math.max(1, score) };
 }
 
+export interface DuplicateSummary {
+  duplicateCount: number;
+  duplicateGroupCount: number;
+  duplicateTabIds: number[];
+  duplicateGroupTabIds: Set<number>;
+  duplicateUrlSet: Set<string>;
+}
+
+function getTabRecencyRank(
+  tab: Tab,
+  originalIndex: number,
+  activeTabId?: number | null,
+): { lastAccessed: number; isActiveTab: number; indexOrder: number } {
+  return {
+    lastAccessed: typeof tab.lastAccessed === "number" ? tab.lastAccessed : -1,
+    isActiveTab: typeof activeTabId === "number" && tab.id === activeTabId ? 1 : 0,
+    // Lower index in a sortTabsByRecent array means more recent.
+    indexOrder: -originalIndex,
+  };
+}
+
+function compareTabsByKeepPriority(
+  a: { tab: Tab; originalIndex: number },
+  b: { tab: Tab; originalIndex: number },
+  activeTabId?: number | null,
+): number {
+  const rankA = getTabRecencyRank(a.tab, a.originalIndex, activeTabId);
+  const rankB = getTabRecencyRank(b.tab, b.originalIndex, activeTabId);
+
+  if (rankA.lastAccessed !== rankB.lastAccessed) {
+    return rankB.lastAccessed - rankA.lastAccessed;
+  }
+  if (rankA.isActiveTab !== rankB.isActiveTab) {
+    return rankB.isActiveTab - rankA.isActiveTab;
+  }
+  return rankB.indexOrder - rankA.indexOrder;
+}
+
+export function findDuplicateTabs(
+  tabs: Tab[],
+  activeTabId?: number | null,
+): DuplicateSummary {
+  const byUrl = new Map<string, Array<{ tab: Tab; originalIndex: number }>>();
+
+  tabs.forEach((tab, originalIndex) => {
+    if (
+      !tab ||
+      typeof tab.id !== "number" ||
+      tab.sessionId ||
+      tab.isWebSearch ||
+      typeof tab.url !== "string"
+    ) {
+      return;
+    }
+    const url = tab.url;
+    if (!url) return;
+
+    const existing = byUrl.get(url);
+    if (existing) {
+      existing.push({ tab, originalIndex });
+    } else {
+      byUrl.set(url, [{ tab, originalIndex }]);
+    }
+  });
+
+  const duplicateTabIds: number[] = [];
+  const duplicateGroupTabIds = new Set<number>();
+  const duplicateUrlSet = new Set<string>();
+  let duplicateGroupCount = 0;
+
+  for (const [url, entries] of byUrl.entries()) {
+    if (entries.length <= 1) continue;
+
+    duplicateGroupCount++;
+    duplicateUrlSet.add(url);
+
+    const sorted = [...entries].sort((a, b) =>
+      compareTabsByKeepPriority(a, b, activeTabId),
+    );
+    // Keep sorted[0] (the most recently accessed tab); mark all other copies for cleanup.
+    for (let i = 0; i < sorted.length; i++) {
+      const id = sorted[i].tab.id as number;
+      duplicateGroupTabIds.add(id);
+      if (i > 0) {
+        duplicateTabIds.push(id);
+      }
+    }
+  }
+
+  return {
+    duplicateCount: duplicateTabIds.length,
+    duplicateGroupCount,
+    duplicateTabIds,
+    duplicateGroupTabIds,
+    duplicateUrlSet,
+  };
+}
+
 export function filterActiveTabs(options: {
   allTabs: Tab[];
   windowScope: WindowScope;
   selectedGroupId: number | null;
   mediaFilterActive: boolean;
+  duplicatesFilterActive?: boolean;
+  activeTabId?: number | null;
   query: string;
 }): Tab[] {
-  const { allTabs, windowScope, selectedGroupId, mediaFilterActive, query } =
-    options;
+  const {
+    allTabs,
+    windowScope,
+    selectedGroupId,
+    mediaFilterActive,
+    duplicatesFilterActive = false,
+    activeTabId = null,
+    query,
+  } = options;
 
-  let baseTabs = getScopedTabs(allTabs, windowScope);
+  const scopedTabs = getScopedTabs(allTabs, windowScope);
+  let baseTabs = scopedTabs;
+  if (duplicatesFilterActive) {
+    const duplicates = findDuplicateTabs(scopedTabs, activeTabId);
+    baseTabs = baseTabs.filter(
+      (tab) =>
+        typeof tab.id === "number" &&
+        duplicates.duplicateGroupTabIds.has(tab.id),
+    );
+  }
   if (selectedGroupId !== null) {
     baseTabs = baseTabs.filter((tab) => tab.groupId === selectedGroupId);
   }
@@ -134,7 +250,33 @@ export function filterActiveTabs(options: {
 
   const trimmedQuery = query.trim();
   if (!trimmedQuery) {
-    return baseTabs;
+    if (!duplicatesFilterActive || baseTabs.length <= 1) {
+      return baseTabs;
+    }
+
+    // Group matching URLs together while preserving most-recent-first order.
+    const urlOrder = new Map<string, number>();
+    const indexByTab = new Map<Tab, number>();
+    baseTabs.forEach((tab, idx) => {
+      indexByTab.set(tab, idx);
+      const key = tab.url || "";
+      if (!urlOrder.has(key)) {
+        urlOrder.set(key, idx);
+      }
+    });
+
+    return [...baseTabs].sort((a, b) => {
+      const orderA = urlOrder.get(a.url || "") ?? 0;
+      const orderB = urlOrder.get(b.url || "") ?? 0;
+      if (orderA !== orderB) {
+        return orderA - orderB;
+      }
+      return compareTabsByKeepPriority(
+        { tab: a, originalIndex: indexByTab.get(a) ?? 0 },
+        { tab: b, originalIndex: indexByTab.get(b) ?? 0 },
+        activeTabId,
+      );
+    });
   }
 
   return baseTabs

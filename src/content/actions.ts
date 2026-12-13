@@ -4,6 +4,7 @@ import * as focus from "./input/focus";
 import {
   buildPlayButtonTitle,
   cleanupTabRendering,
+  createCloseIcon,
   getGroupColor,
   renderTabsStandard,
   renderTabsVirtual,
@@ -16,6 +17,7 @@ import { releaseTabPayloadState } from "./memory";
 import {
   cycleWindowScope,
   filterActiveTabs,
+  findDuplicateTabs,
   getScopedTabs,
   isTabMediaCandidate,
   shouldShowWindowToggle,
@@ -25,9 +27,18 @@ import {
 export { isTabMediaCandidate };
 
 let noticeTimeout: ReturnType<typeof setTimeout> | null = null;
+let isClosingDuplicates = false;
 
 export function getActiveBaseTabs(tabs: Tab[] = state.currentTabs): Tab[] {
   let result = tabs;
+  if (state.duplicatesFilterActive) {
+    const duplicates = findDuplicateTabs(tabs, state.activeTabId);
+    result = result.filter(
+      (tab) =>
+        typeof tab.id === "number" &&
+        duplicates.duplicateGroupTabIds.has(tab.id),
+    );
+  }
   if (state.selectedGroupId !== null) {
     result = result.filter((tab) => tab.groupId === state.selectedGroupId);
   }
@@ -44,8 +55,17 @@ export function getActiveSectionTitle(): string {
   if (state.selectedGroupId !== null) {
     const group = state.groups.find((g) => g.id === state.selectedGroupId);
     const groupLabel = group?.title?.trim() || "Group";
-    return state.mediaFilterActive ? `${groupLabel} · Media` : groupLabel;
+    const modifiers: string[] = [];
+    if (state.duplicatesFilterActive) modifiers.push("Duplicates");
+    if (state.mediaFilterActive) modifiers.push("Media");
+    return modifiers.length > 0
+      ? `${groupLabel} · ${modifiers.join(" · ")}`
+      : groupLabel;
   }
+  if (state.duplicatesFilterActive && state.mediaFilterActive) {
+    return "Duplicates · Media";
+  }
+  if (state.duplicatesFilterActive) return "Duplicate Tabs";
   if (state.mediaFilterActive) return "Media Tabs";
   if ((state.domCache.searchBox?.value?.trim().length || 0) > 0) {
     return "Search";
@@ -248,6 +268,76 @@ export function syncMediaToolbar(): void {
   }
 
   mediaBar.classList.remove("hidden");
+}
+
+export function syncDuplicatesToolbar(): void {
+  const duplicatesBar = state.domCache.duplicatesBar;
+  if (!duplicatesBar) return;
+
+  if (
+    state.viewMode !== "active" ||
+    state.history.active ||
+    state.webSearch.active
+  ) {
+    duplicatesBar.classList.add("hidden");
+    duplicatesBar.classList.remove("active");
+    duplicatesBar.replaceChildren();
+    return;
+  }
+
+  const summary = findDuplicateTabs(state.activeTabs, state.activeTabId);
+  if (summary.duplicateCount === 0) {
+    duplicatesBar.classList.add("hidden");
+    duplicatesBar.classList.remove("active");
+    duplicatesBar.replaceChildren();
+    return;
+  }
+
+  duplicatesBar.replaceChildren();
+  duplicatesBar.classList.toggle("active", state.duplicatesFilterActive);
+
+  const filterBtn = document.createElement("button");
+  filterBtn.type = "button";
+  filterBtn.className = `duplicates-filter-btn${state.duplicatesFilterActive ? " active" : ""}`;
+  filterBtn.dataset.action = "toggle-duplicates-filter";
+  filterBtn.setAttribute("aria-pressed", String(state.duplicatesFilterActive));
+  const copyNoun = summary.duplicateCount === 1 ? "copy" : "copies";
+  filterBtn.title = state.duplicatesFilterActive
+    ? "Show all open tabs"
+    : `Show duplicate tabs (${summary.duplicateCount} extra ${copyNoun})`;
+
+  const labelEl = document.createElement("span");
+  labelEl.className = "duplicates-label";
+  labelEl.textContent = "Duplicates";
+
+  const countEl = document.createElement("span");
+  countEl.className = "duplicates-count";
+  countEl.textContent = String(summary.duplicateCount);
+
+  filterBtn.appendChild(labelEl);
+  filterBtn.appendChild(countEl);
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "duplicates-close-btn";
+  closeBtn.dataset.action = "close-duplicates";
+  const tabNoun = summary.duplicateCount === 1 ? "tab" : "tabs";
+  const closeTitle = `Close ${summary.duplicateCount} duplicate ${tabNoun} (keep most recent)`;
+  closeBtn.title = closeTitle;
+  closeBtn.setAttribute("aria-label", closeTitle);
+  closeBtn.disabled = isClosingDuplicates;
+  closeBtn.appendChild(createCloseIcon());
+
+  duplicatesBar.appendChild(filterBtn);
+  duplicatesBar.appendChild(closeBtn);
+  duplicatesBar.classList.remove("hidden");
+}
+
+function syncAllToolbars(): void {
+  syncWindowToolbar();
+  syncGroupsToolbar();
+  syncMediaToolbar();
+  syncDuplicatesToolbar();
 }
 
 export function syncWindowToolbar(): void {
@@ -546,8 +636,10 @@ export function closeOverlay() {
 
     hideOverlayNotice();
     state.mediaFilterActive = false;
+    state.duplicatesFilterActive = false;
     state.selectedGroupId = null;
     state.windowScope = "all";
+    isClosingDuplicates = false;
 
     // Cleanup
     state.lastFullscreenElement = null;
@@ -638,10 +730,13 @@ export function restoreSession(sessionId: string) {
 
 function handleEmptyAfterTabRemoval(): void {
   if (
-    (state.mediaFilterActive || state.selectedGroupId !== null) &&
+    (state.mediaFilterActive ||
+      state.duplicatesFilterActive ||
+      state.selectedGroupId !== null) &&
     state.activeTabs.length > 0
   ) {
     state.mediaFilterActive = false;
+    state.duplicatesFilterActive = false;
     state.selectedGroupId = null;
     state.filteredTabs = state.activeTabs;
     state.selectedIndex = 0;
@@ -653,38 +748,124 @@ function handleEmptyAfterTabRemoval(): void {
     } else {
       renderTabsStandard(state.filteredTabs);
     }
-    syncWindowToolbar();
-    syncGroupsToolbar();
-    syncMediaToolbar();
+    syncAllToolbars();
     return;
   }
   closeOverlay();
 }
 
-function removeTabFromAllLists(tabId: number): void {
-  const removedTab = state.allTabs.find((tab) => tab && tab.id === tabId);
-  state.allTabs = state.allTabs.filter((tab) => tab && tab.id !== tabId);
-  state.currentTabs = state.currentTabs.filter((tab) => tab && tab.id !== tabId);
-  state.filteredTabs = state.filteredTabs.filter((tab) => tab && tab.id !== tabId);
-  state.activeTabs = state.activeTabs.filter((tab) => tab && tab.id !== tabId);
+function removeTabsFromAllLists(tabIds: number[]): void {
+  if (tabIds.length === 0) return;
+  const removedIdSet = new Set(tabIds);
+  const removedWindowCounts = new Map<number, number>();
 
-  if (removedTab && typeof removedTab.windowId === "number") {
+  for (const tab of state.allTabs) {
+    if (
+      tab &&
+      typeof tab.id === "number" &&
+      removedIdSet.has(tab.id) &&
+      typeof tab.windowId === "number"
+    ) {
+      removedWindowCounts.set(
+        tab.windowId,
+        (removedWindowCounts.get(tab.windowId) || 0) + 1,
+      );
+    }
+  }
+
+  const keepTab = (tab: Tab | undefined | null) =>
+    Boolean(tab) &&
+    !(typeof tab?.id === "number" && removedIdSet.has(tab.id));
+
+  state.allTabs = state.allTabs.filter(keepTab);
+  state.currentTabs = state.currentTabs.filter(keepTab);
+  state.filteredTabs = state.filteredTabs.filter(keepTab);
+  state.activeTabs = state.activeTabs.filter(keepTab);
+
+  if (removedWindowCounts.size > 0) {
     state.windows = state.windows
-      .map((win) =>
-        win.id === removedTab.windowId
-          ? { ...win, tabCount: Math.max(0, win.tabCount - 1) }
-          : win,
-      )
+      .map((win) => {
+        const delta = removedWindowCounts.get(win.id) || 0;
+        return delta > 0
+          ? { ...win, tabCount: Math.max(0, win.tabCount - delta) }
+          : win;
+      })
       .filter((win) => win.isCurrent || win.tabCount > 0);
+
     if (
       state.windows.length <= 1 ||
       (typeof state.windowScope === "number" &&
-        !state.windows.some((win) => win.id === state.windowScope && win.tabCount > 0))
+        !state.windows.some(
+          (win) => win.id === state.windowScope && win.tabCount > 0,
+        ))
     ) {
       state.windowScope = "all";
       state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
       state.currentTabs = state.activeTabs;
     }
+  }
+}
+
+function removeTabFromAllLists(tabId: number): void {
+  removeTabsFromAllLists([tabId]);
+}
+
+function syncFilteredViewAfterTabRemoval(preferredTabId?: number): void {
+  const wasDuplicatesFilterActive = state.duplicatesFilterActive;
+  if (
+    state.duplicatesFilterActive &&
+    findDuplicateTabs(state.activeTabs, state.activeTabId).duplicateCount === 0
+  ) {
+    state.duplicatesFilterActive = false;
+  }
+
+  if (
+    state.viewMode === "active" &&
+    (wasDuplicatesFilterActive ||
+      state.duplicatesFilterActive ||
+      state.filteredTabs.length === 0)
+  ) {
+    const query = state.domCache.searchBox?.value?.trim() || "";
+    state.filteredTabs = filterActiveTabs({
+      allTabs: state.allTabs,
+      windowScope: state.windowScope,
+      selectedGroupId: state.selectedGroupId,
+      mediaFilterActive: state.mediaFilterActive,
+      duplicatesFilterActive: state.duplicatesFilterActive,
+      activeTabId: state.activeTabId,
+      query,
+    });
+  }
+
+  if (state.domCache.sectionTitle && !state.history.active && !state.webSearch.active) {
+    state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+  }
+
+  if (state.filteredTabs.length > 0) {
+    if (typeof preferredTabId === "number") {
+      const preservedIndex = state.filteredTabs.findIndex(
+        (tab) => tab.id === preferredTabId,
+      );
+      if (preservedIndex !== -1) {
+        state.selectedIndex = preservedIndex;
+      } else {
+        state.selectedIndex = Math.max(
+          0,
+          Math.min(state.selectedIndex, state.filteredTabs.length - 1),
+        );
+      }
+    } else if (state.selectedIndex >= state.filteredTabs.length) {
+      state.selectedIndex = Math.max(0, state.filteredTabs.length - 1);
+    }
+
+    if (shouldUseVirtualRendering(state.filteredTabs.length)) {
+      renderTabsVirtual(state.filteredTabs);
+    } else {
+      renderTabsStandard(state.filteredTabs);
+    }
+    syncAllToolbars();
+  } else {
+    handleEmptyAfterTabRemoval();
   }
 }
 
@@ -699,23 +880,7 @@ export function closeTab(tabId: number) {
     if (!tabExists) {
       console.warn("[Tab Flow] Tab no longer exists:", tabId);
       removeTabFromAllLists(tabId);
-
-      if (state.selectedIndex >= state.filteredTabs.length) {
-        state.selectedIndex = Math.max(0, state.filteredTabs.length - 1);
-      }
-
-      if (state.filteredTabs.length > 0) {
-        if (shouldUseVirtualRendering(state.filteredTabs.length)) {
-          renderTabsVirtual(state.filteredTabs);
-        } else {
-          renderTabsStandard(state.filteredTabs);
-        }
-        syncWindowToolbar();
-        syncGroupsToolbar();
-        syncMediaToolbar();
-      } else {
-        handleEmptyAfterTabRemoval();
-      }
+      syncFilteredViewAfterTabRemoval();
       return;
     }
 
@@ -735,26 +900,9 @@ export function closeTab(tabId: number) {
 
         if (response?.success) {
           removeTabFromAllLists(tabId);
-
-          if (state.filteredTabs.length > 0) {
-            if (state.selectedIndex >= state.filteredTabs.length) {
-              state.selectedIndex = Math.max(0, state.filteredTabs.length - 1);
-            }
-
-            if (shouldUseVirtualRendering(state.filteredTabs.length)) {
-              renderTabsVirtual(state.filteredTabs);
-            } else {
-              renderTabsStandard(state.filteredTabs);
-            }
-
-            if (state.domCache.searchBox) {
-              state.domCache.searchBox.focus();
-            }
-            syncWindowToolbar();
-            syncGroupsToolbar();
-            syncMediaToolbar();
-          } else {
-            handleEmptyAfterTabRemoval();
+          syncFilteredViewAfterTabRemoval();
+          if (state.isOverlayVisible && state.domCache.searchBox) {
+            state.domCache.searchBox.focus();
           }
         }
       }
@@ -815,21 +963,21 @@ export function duplicateTab(tabId: number) {
               state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
               state.currentTabs = state.activeTabs;
 
-              // Re-apply current search query, window scope, group filter, and media filter if any
+              // Re-apply current search query, window scope, group filter, media filter, and duplicates filter if any
               const query = state.domCache.searchBox?.value?.trim() || "";
               state.filteredTabs = filterActiveTabs({
                 allTabs: state.allTabs,
                 windowScope: state.windowScope,
                 selectedGroupId: state.selectedGroupId,
                 mediaFilterActive: state.mediaFilterActive,
+                duplicatesFilterActive: state.duplicatesFilterActive,
+                activeTabId: state.activeTabId,
                 query,
               });
               if (state.domCache.sectionTitle) {
                 state.domCache.sectionTitle.textContent = getActiveSectionTitle();
               }
-              syncWindowToolbar();
-              syncGroupsToolbar();
-              syncMediaToolbar();
+              syncAllToolbars();
 
               // Restore selected index
               if (typeof selectedTabId === "number") {
@@ -1007,9 +1155,7 @@ function refreshActiveTabFiltering(): void {
     searchBox.dispatchEvent(new Event("input", { bubbles: true }));
     searchBox.focus();
   }
-  syncWindowToolbar();
-  syncGroupsToolbar();
-  syncMediaToolbar();
+  syncAllToolbars();
 }
 
 export function setWindowScope(nextScope: WindowScope): void {
@@ -1039,12 +1185,21 @@ export function setWindowScope(nextScope: WindowScope): void {
     state.mediaFilterActive = false;
   }
 
+  if (
+    state.duplicatesFilterActive &&
+    findDuplicateTabs(state.activeTabs, state.activeTabId).duplicateCount === 0
+  ) {
+    state.duplicatesFilterActive = false;
+  }
+
   const query = state.domCache.searchBox?.value?.trim() || "";
   state.filteredTabs = filterActiveTabs({
     allTabs: state.allTabs,
     windowScope: state.windowScope,
     selectedGroupId: state.selectedGroupId,
     mediaFilterActive: state.mediaFilterActive,
+    duplicatesFilterActive: state.duplicatesFilterActive,
+    activeTabId: state.activeTabId,
     query,
   });
 
@@ -1069,9 +1224,7 @@ export function setWindowScope(nextScope: WindowScope): void {
     renderTabsStandard(state.filteredTabs);
   }
 
-  syncWindowToolbar();
-  syncGroupsToolbar();
-  syncMediaToolbar();
+  syncAllToolbars();
   state.domCache.searchBox?.focus();
 }
 
@@ -1099,6 +1252,97 @@ export function toggleMediaFilter(): void {
   if (state.viewMode !== "active") return;
   state.mediaFilterActive = !state.mediaFilterActive;
   refreshActiveTabFiltering();
+}
+
+export function toggleDuplicatesFilter(): void {
+  if (state.viewMode !== "active") return;
+  state.duplicatesFilterActive = !state.duplicatesFilterActive;
+  refreshActiveTabFiltering();
+}
+
+export function closeDuplicateTabs(): void {
+  if (state.viewMode !== "active" || isClosingDuplicates) return;
+
+  const summary = findDuplicateTabs(state.activeTabs, state.activeTabId);
+  if (summary.duplicateTabIds.length === 0) {
+    state.duplicatesFilterActive = false;
+    syncDuplicatesToolbar();
+    return;
+  }
+
+  const selectedTabId = state.filteredTabs[state.selectedIndex]?.id;
+  isClosingDuplicates = true;
+  syncDuplicatesToolbar();
+
+  try {
+    chrome.runtime.sendMessage(
+      { action: "closeTabs", tabIds: summary.duplicateTabIds },
+      (response) => {
+        isClosingDuplicates = false;
+
+        if (chrome.runtime.lastError) {
+          console.error(
+            "[Tab Flow] Error closing duplicate tabs:",
+            chrome.runtime.lastError.message,
+          );
+          syncDuplicatesToolbar();
+          showOverlayNotice("Could not close duplicate tabs.");
+          return;
+        }
+
+        if (!response?.success) {
+          syncDuplicatesToolbar();
+          if (response?.error) {
+            showOverlayNotice(String(response.error));
+          }
+          return;
+        }
+
+        const closedIds = Array.isArray(response.closedTabIds)
+          ? response.closedTabIds.filter(
+              (id: unknown): id is number => typeof id === "number",
+            )
+          : [];
+        const missingIds = Array.isArray(response.missingTabIds)
+          ? response.missingTabIds.filter(
+              (id: unknown): id is number => typeof id === "number",
+            )
+          : [];
+
+        const removedIds = Array.from(new Set([...closedIds, ...missingIds]));
+        if (removedIds.length > 0) {
+          removeTabsFromAllLists(removedIds);
+        }
+
+        const query = state.domCache.searchBox?.value?.trim() || "";
+        if (
+          state.duplicatesFilterActive &&
+          findDuplicateTabs(state.activeTabs, state.activeTabId).duplicateCount === 0
+        ) {
+          state.duplicatesFilterActive = false;
+        }
+
+        state.filteredTabs = filterActiveTabs({
+          allTabs: state.allTabs,
+          windowScope: state.windowScope,
+          selectedGroupId: state.selectedGroupId,
+          mediaFilterActive: state.mediaFilterActive,
+          duplicatesFilterActive: state.duplicatesFilterActive,
+          activeTabId: state.activeTabId,
+          query,
+        });
+
+        syncFilteredViewAfterTabRemoval(selectedTabId);
+        if (state.isOverlayVisible && state.domCache.searchBox) {
+          state.domCache.searchBox.focus();
+        }
+      },
+    );
+  } catch (error) {
+    isClosingDuplicates = false;
+    syncDuplicatesToolbar();
+    console.error("[Tab Flow] Exception in closeDuplicateTabs:", error);
+  }
 }
 
 export function pauseAllMediaTabs(): void {
@@ -1190,9 +1434,7 @@ export function setViewMode(mode: "active" | "recent") {
     state.domCache.sectionTitle.textContent = getActiveSectionTitle();
   }
 
-  syncWindowToolbar();
-  syncGroupsToolbar();
-  syncMediaToolbar();
+  syncAllToolbars();
 
   // Update tab hint visibility
   if (state.domCache?.tabHint) {

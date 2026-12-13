@@ -20,6 +20,7 @@ export interface State {
   quickSwitchTabs: Tab[];
   viewMode: "active" | "recent";
   mediaFilterActive: boolean;
+  duplicatesFilterActive: boolean;
   selectedGroupId: number | null;
   recentItems: Tab[];
   groups: Group[];
@@ -37,6 +38,7 @@ export interface State {
     groupsBar?: HTMLElement | null;
     windowBar?: HTMLElement | null;
     mediaBar?: HTMLElement | null;
+    duplicatesBar?: HTMLElement | null;
     noticeBar?: HTMLElement | null;
   };
   virtualScroll: {
@@ -85,6 +87,7 @@ export const state: State = {
   quickSwitchTabs: [],
   viewMode: "active",
   mediaFilterActive: false,
+  duplicatesFilterActive: false,
   selectedGroupId: null,
   recentItems: [],
   groups: [],
@@ -104,6 +107,7 @@ export const state: State = {
     groupsBar: null,
     windowBar: null,
     mediaBar: null,
+    duplicatesBar: null,
     noticeBar: null,
   },
 
