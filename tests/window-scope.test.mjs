@@ -8,6 +8,7 @@ import {
   isCrossWindowTab,
   isTabMediaCandidate,
   shouldShowWindowToggle,
+  sortTabsPinnedFirst,
 } from "../src/content/input/tab-filter.ts";
 
 const windows = [
@@ -200,4 +201,19 @@ test("isTabMediaCandidate and isCrossWindowTab detect media and cross-window tab
   assert.equal(isCrossWindowTab(sampleTabs[0], 10), false);
   assert.equal(isCrossWindowTab(sampleTabs[2], 10), true);
   assert.equal(isCrossWindowTab(sampleTabs[2], null), false);
+});
+
+test("sortTabsPinnedFirst keeps pinned tabs first in strip order regardless of lastAccessed", () => {
+  const tabs = [
+    { id: 1, pinned: false, index: 2, lastAccessed: 9000 },
+    { id: 2, pinned: true, index: 1, lastAccessed: 1000 },
+    { id: 3, pinned: false, index: 3, lastAccessed: 7000 },
+    { id: 4, pinned: true, index: 0, lastAccessed: 500 },
+  ];
+
+  const sorted = sortTabsPinnedFirst(tabs);
+  assert.deepEqual(
+    sorted.map((t) => t.id),
+    [4, 2, 1, 3],
+  );
 });

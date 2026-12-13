@@ -7,60 +7,73 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <div class="header">
-      <img src="../../icons/icon48.png" class="logo" alt="Logo" />
-      <h1>Tab Flow</h1>
+    <header class="header">
+      <div class="brand">
+        <img src="../../icons/icon48.png" class="logo" alt="" />
+        <div class="brand-text">
+          <h1>Tab Flow</h1>
+          <p class="brand-sub">Visual tab switcher &amp; media hub</p>
+        </div>
+      </div>
+    </header>
+
+    <div class="launch-actions">
+      <button type="button" class="launch-btn primary" id="openFlowBtn">
+        <span class="launch-label">Open Tab Flow</span>
+        <span class="keys"><kbd>Alt</kbd><kbd>W</kbd></span>
+      </button>
+      <button type="button" class="launch-btn" id="openQuickSwitchBtn">
+        <span class="launch-label">Quick Switch</span>
+        <span class="keys"><kbd>Alt</kbd><kbd>Q</kbd></span>
+      </button>
     </div>
 
-    <div class="shortcut-hero">
-      <kbd class="hero-key">Alt</kbd> <span class="plus">+</span>
-      <kbd class="hero-key">Q</kbd>
-    </div>
-    <div class="tagline">Quick Switch (Alt+Tab style)</div>
-
-    <div class="shortcut-hero secondary">
-      <kbd class="hero-key small">Alt</kbd> <span class="plus">+</span>
-      <kbd class="hero-key small">W</kbd>
-    </div>
-    <div class="tagline secondary">Tab Flow with Search</div>
-
-    <div class="section">
+    <section class="section" aria-label="Power shortcuts">
+      <div class="section-title">Inside Tab Flow</div>
       <ul class="key-list">
         <li>
-          <div class="keys"><kbd>↑</kbd><kbd>↓</kbd></div>
-          <span>Navigate</span>
+          <span>Command Palette</span>
+          <span class="keys"><kbd>&gt;</kbd></span>
         </li>
         <li>
-          <div class="keys"><kbd>Enter</kbd></div>
-          <span>Switch Tab</span>
+          <span>Searchable Actions</span>
+          <span class="keys"><kbd>?</kbd></span>
         </li>
         <li>
-          <div class="keys"><kbd>Delete</kbd></div>
-          <span>Close Tab</span>
+          <span>New Group / Pin Tab</span>
+          <span class="keys"><kbd>Alt+G</kbd><kbd>Alt+Shift+P</kbd></span>
         </li>
         <li>
-          <div class="keys"><kbd>Tab</kbd></div>
-          <span>Web Search</span>
+          <span>Media Play / Mute</span>
+          <span class="keys"><kbd>Alt+P</kbd><kbd>Alt+M</kbd></span>
         </li>
         <li>
-          <div class="keys"><kbd>.</kbd></div>
-          <span>Recently Closed</span>
+          <span>Prev / Next Track</span>
+          <span class="keys"><kbd>Alt+[</kbd><kbd>Alt+]</kbd></span>
         </li>
         <li>
-          <div class="keys"><kbd>;</kbd></div>
-          <span>Tab History</span>
+          <span>Duplicate / Close Tab</span>
+          <span class="keys"><kbd>`</kbd><kbd>Del</kbd></span>
+        </li>
+        <li>
+          <span>History / Recently Closed</span>
+          <span class="keys"><kbd>;</kbd><kbd>.</kbd></span>
+        </li>
+        <li>
+          <span>Web Search / Window</span>
+          <span class="keys"><kbd>Tab</kbd><kbd>Shift+Tab</kbd></span>
         </li>
       </ul>
-    </div>
+    </section>
 
-    <div class="footer">
+    <footer class="footer">
       <button type="button" class="settings-btn" id="shortcutsLink">
         Customize Shortcuts
       </button>
       <button type="button" class="settings-btn" id="optionsLink">
-        Performance & Layout Settings
+        Settings
       </button>
-    </div>
+    </footer>
 
     <script type="module" src="popup.ts"></script>
   </body>

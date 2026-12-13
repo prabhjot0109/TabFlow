@@ -72,6 +72,7 @@ test("buildCommands reflects selected tab media state, duplicates, view mode, an
   assert.equal(byId.get("close-duplicates")?.enabled, true);
   assert.equal(byId.get("close-duplicates")?.badge, "1 to close");
   assert.equal(byId.get("toggle-view-mode")?.title, "Switch to List View");
+  assert.equal(byId.get("toggle-pin")?.title, "Pin Selected Tab");
   assert.equal(byId.get("cycle-window-scope")?.enabled, true);
   assert.equal(byId.get("filter-group:100")?.title, "Filter Group: Focus");
   assert.equal(byId.get("filter-group:100")?.badge, "1 tab");
@@ -86,6 +87,7 @@ test("buildCommands disables tab-targeted actions when in recent mode and shows 
     isPlaying: false,
     canPrev: false,
     canNext: false,
+    pinned: true,
     mutedInfo: { muted: true },
   };
 
@@ -97,6 +99,7 @@ test("buildCommands disables tab-targeted actions when in recent mode and shows 
   );
   const activeMap = new Map(activeMuted.map((cmd) => [cmd.id, cmd]));
   assert.equal(activeMap.get("media-mute-toggle")?.title, "Unmute Selected Tab");
+  assert.equal(activeMap.get("toggle-pin")?.title, "Unpin Selected Tab");
   assert.equal(activeMap.get("media-prev-track")?.enabled, false);
   assert.equal(activeMap.get("toggle-view-mode")?.title, "Switch to Grid View");
 

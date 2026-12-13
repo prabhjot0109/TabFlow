@@ -4,7 +4,11 @@ import {
   type CommandIconName,
   type ResolvedCommand,
 } from "../input/commands";
-import { isCrossWindowTab, isTabMediaCandidate } from "../input/tab-filter";
+import {
+  findDuplicateTabs,
+  isCrossWindowTab,
+  isTabMediaCandidate,
+} from "../input/tab-filter";
 import { syncPanelDensity } from "./panel-layout";
 
 const DEBUG_LOGGING = false;
@@ -204,6 +208,11 @@ const SVG_COPY_TEMPLATE = createSVGTemplate([
   { tag: "path", attrs: { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" } },
 ]);
 
+const SVG_PIN_TEMPLATE = createSVGTemplate([
+  { tag: "line", attrs: { x1: "12", y1: "17", x2: "12", y2: "22" } },
+  { tag: "path", attrs: { d: "M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z" } },
+]);
+
 const SVG_FOLDER_PLUS_TEMPLATE = createSVGTemplate([
   { tag: "path", attrs: { d: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" } },
   { tag: "line", attrs: { x1: "12", y1: "11", x2: "12", y2: "17" } },
@@ -294,6 +303,7 @@ const SVG_SETTINGS_TEMPLATE = createSVGTemplate([
 const COMMAND_ICON_MAP: Record<CommandIconName, SVGSVGElement> = {
   "arrow-right": SVG_ARROW_RIGHT_TEMPLATE,
   copy: SVG_COPY_TEMPLATE,
+  pin: SVG_PIN_TEMPLATE,
   "folder-plus": SVG_FOLDER_PLUS_TEMPLATE,
   close: SVG_CLOSE_TEMPLATE,
   play: SVG_PLAY_TEMPLATE,
@@ -401,6 +411,22 @@ function syncOverlayDensity(
   syncPanelDensity(container, grid, itemCount);
 }
 
+function getDuplicateRoleResolver():
+  | ((tab: Tab) => "current" | "keep" | "extra" | undefined)
+  | null {
+  if (!state.duplicatesFilterActive) return null;
+  const summary = findDuplicateTabs(state.activeTabs, state.activeTabId);
+  if (summary.duplicateGroupTabIds.size === 0) return null;
+  const extraSet = new Set(summary.duplicateTabIds);
+  return (tab: Tab) => {
+    if (typeof tab.id !== "number" || !summary.duplicateGroupTabIds.has(tab.id)) {
+      return undefined;
+    }
+    if (extraSet.has(tab.id)) return "extra";
+    return tab.id === state.activeTabId || tab.active ? "current" : "keep";
+  };
+}
+
 // ============================================================================
 // RENDERING - STANDARD (< 50 tabs)
 // ============================================================================
@@ -436,9 +462,12 @@ export function renderTabsStandard(tabs: Tab[]) {
 
   // Use DocumentFragment for batched DOM updates
   const fragment = document.createDocumentFragment();
+  const resolveDuplicateRole = getDuplicateRoleResolver();
 
   tabs.forEach((tab: Tab, index: number) => {
-    const tabCard = createTabCard(tab, index);
+    const tabCard = createTabCard(tab, index, {
+      duplicateRole: resolveDuplicateRole?.(tab),
+    });
     tabCard.dataset.tabIndex = String(index);
     fragment.appendChild(tabCard);
   });
@@ -530,10 +559,13 @@ export function renderTabsVirtual(tabs: Tab[]) {
 
   // Render only visible tabs
   const fragment = document.createDocumentFragment();
+  const resolveDuplicateRole = getDuplicateRoleResolver();
 
   for (let i = startIndex; i < endIndex; i++) {
     const tab = tabs[i];
-    const tabCard = createTabCard(tab, i);
+    const tabCard = createTabCard(tab, i, {
+      duplicateRole: resolveDuplicateRole?.(tab),
+    });
 
     // Position absolutely for virtual scrolling
     tabCard.style.position = "absolute";
@@ -569,6 +601,8 @@ export interface TabCardOptions {
   markCurrent?: boolean;
   // Quick Switch shows just the hostname, the main overlay the full URL.
   urlDisplay?: "full" | "hostname";
+  // Shown in Duplicates filter to distinguish the preserved copy from extra copies.
+  duplicateRole?: "current" | "keep" | "extra";
 }
 
 export function createTabCard(
@@ -658,8 +692,7 @@ export function createTabCard(
       groupColor = getGroupColor(group.color);
       groupTitle = group.title || "Group";
       tabCard.dataset.groupId = String(group.id);
-      tabCard.style.borderLeft = `6px solid ${groupColor}`;
-      tabCard.style.background = `linear-gradient(to right, ${withAlpha(groupColor, "1A")}, rgba(255,255,255,0.02))`;
+      tabCard.style.background = withAlpha(groupColor, "12");
     }
   }
 
@@ -732,6 +765,28 @@ export function createTabCard(
     header.appendChild(pill);
   }
 
+  // Duplicate role pill (Current / Keep vs Duplicate)
+  if (options.duplicateRole) {
+    const header = tabCard.querySelector(".tab-header") as HTMLElement;
+    const roleBadge = document.createElement("span");
+    const isPreserved =
+      options.duplicateRole === "current" || options.duplicateRole === "keep";
+    roleBadge.className = `duplicate-role-badge ${isPreserved ? "keep" : "extra"}`;
+    roleBadge.textContent =
+      options.duplicateRole === "current"
+        ? "Current"
+        : options.duplicateRole === "keep"
+          ? "Keep"
+          : "Duplicate";
+    roleBadge.title =
+      options.duplicateRole === "current"
+        ? "Your current tab (preserved when closing duplicates)"
+        : options.duplicateRole === "keep"
+          ? "Most recent copy (preserved when closing duplicates)"
+          : "Extra duplicate copy (will be closed)";
+    header.appendChild(roleBadge);
+  }
+
   // Subtle cross-window badge
   if (windowBadgeText) {
     const header = tabCard.querySelector(".tab-header") as HTMLElement;
@@ -758,6 +813,19 @@ export function createTabCard(
     if (isMuted) classList.add("is-muted");
 
     closeBtn.dataset.tabId = String(tab.id);
+
+    if (tab.pinned) {
+      const pinBadge = document.createElement("span");
+      pinBadge.className = "tab-pin-badge";
+      pinBadge.title = "Pinned tab (Alt+Shift+P to unpin)";
+      pinBadge.setAttribute("aria-label", "Pinned");
+      pinBadge.appendChild(cloneSVG(SVG_PIN_TEMPLATE));
+      const pinText = document.createElement("span");
+      pinText.className = "tab-pin-label";
+      pinText.textContent = "Pinned";
+      pinBadge.appendChild(pinText);
+      tabCard.insertBefore(pinBadge, mediaControls);
+    }
 
     if (hasMediaElements) {
       if (tab.canPrev) {
@@ -966,6 +1034,7 @@ export function cleanupTabRendering() {
 export function renderHistoryView(historyData: {
   back: Array<{ url: string; title: string }>;
   forward: Array<{ url: string; title: string }>;
+  unavailableReason?: "protected-popup" | "unsupported";
 }) {
   const grid = state.domCache.grid;
   const panelContainer = state.domCache.container;
@@ -977,13 +1046,38 @@ export function renderHistoryView(historyData: {
   grid.style.minHeight = "";
   grid.className = "tab-flow-grid search-mode"; // Reuse search-mode for column layout
 
-  const container = document.createElement("div");
-  container.className = "history-view";
-
   // Reset history selection caches
   state.history.active = true;
   state.history.backEls = [];
   state.history.forwardEls = [];
+
+  if (historyData.unavailableReason) {
+    const empty = document.createElement("div");
+    empty.className = "tab-flow-empty command-empty";
+
+    const title = document.createElement("div");
+    title.className = "command-empty-title";
+    title.textContent =
+      historyData.unavailableReason === "protected-popup"
+        ? "Tab history isn't available on browser system pages"
+        : "Tab history isn't supported on this page";
+
+    const hint = document.createElement("div");
+    hint.className = "command-empty-hint";
+    hint.textContent =
+      historyData.unavailableReason === "protected-popup"
+        ? "Chrome isolates extension popups from chrome:// page navigation history"
+        : "Try opening Tab History on a standard webpage";
+
+    empty.appendChild(title);
+    empty.appendChild(hint);
+    grid.appendChild(empty);
+    syncOverlayDensity(panelContainer, grid, 0);
+    return;
+  }
+
+  const container = document.createElement("div");
+  container.className = "history-view";
 
   // Back Column
   const backCol = document.createElement("div");

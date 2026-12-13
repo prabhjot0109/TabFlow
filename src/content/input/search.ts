@@ -59,14 +59,22 @@ function getNavigationApi(): NavigationApiLike | null {
 export function getNavigationHistory(): {
   back: Array<{ url: string; title: string }>;
   forward: Array<{ url: string; title: string }>;
+  unavailableReason?: "protected-popup" | "unsupported";
 } {
   try {
+    if (
+      typeof window !== "undefined" &&
+      window.location?.protocol === "chrome-extension:"
+    ) {
+      return { back: [], forward: [], unavailableReason: "protected-popup" };
+    }
+
     const navigationApi = getNavigationApi();
 
     // Check if Navigation API is available
     if (!navigationApi) {
       log("[Tab Flow] Navigation API not available");
-      return { back: [], forward: [] };
+      return { back: [], forward: [], unavailableReason: "unsupported" };
     }
 
     const entries = navigationApi.entries();

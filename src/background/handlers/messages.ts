@@ -34,11 +34,15 @@ type MessageAction =
   | "closeTab"
   | "closeTabs"
   | "duplicateTab"
+  | "togglePin"
   | "toggleMute"
   | "togglePlayPause"
   | "mediaControl"
   | "pauseAllMedia"
   | "muteAllMedia"
+  | "searchWeb"
+  | "openTabFlow"
+  | "openQuickSwitch"
   | "openOptionsPage"
   | "refreshTabList"
   | "captureTabScreenshot"
@@ -66,6 +70,7 @@ type IncomingMessage =
   | { action: "closeTab"; tabId?: number }
   | { action: "closeTabs"; tabIds?: number[] }
   | { action: "duplicateTab"; tabId?: number }
+  | { action: "togglePin"; tabId?: number }
   | { action: "toggleMute"; tabId?: number }
   | { action: "togglePlayPause"; tabId?: number }
   | {
@@ -75,6 +80,9 @@ type IncomingMessage =
     }
   | { action: "pauseAllMedia"; tabIds?: number[] }
   | { action: "muteAllMedia"; tabIds?: number[]; muted?: boolean }
+  | { action: "searchWeb"; query?: string }
+  | { action: "openTabFlow" }
+  | { action: "openQuickSwitch" }
   | { action: "openOptionsPage" }
   | { action: "refreshTabList" }
   | { action: "captureTabScreenshot"; tabId?: number; forceQuality?: string }
@@ -101,11 +109,15 @@ const MESSAGE_ACTIONS: ReadonlySet<MessageAction> = new Set([
   "closeTab",
   "closeTabs",
   "duplicateTab",
+  "togglePin",
   "toggleMute",
   "togglePlayPause",
   "mediaControl",
   "pauseAllMedia",
   "muteAllMedia",
+  "searchWeb",
+  "openTabFlow",
+  "openQuickSwitch",
   "openOptionsPage",
   "refreshTabList",
   "captureTabScreenshot",
@@ -138,7 +150,8 @@ export async function handleMessage(
   sender: chrome.runtime.MessageSender,
   sendResponse: (response?: MessageResponse) => void,
   screenshotCache: LRUCache,
-  showTabFlow: () => Promise<void>
+  showTabFlow: () => Promise<void>,
+  showQuickSwitch?: () => Promise<void>,
 ): Promise<void> {
   try {
     const parsedRequest = parseIncomingMessage(request);
@@ -418,6 +431,28 @@ export async function handleMessage(
         }
         break;
 
+      case "togglePin":
+        if (!parsedRequest.tabId || typeof parsedRequest.tabId !== "number") {
+          sendResponse({ success: false, error: "Invalid tab ID" });
+          return;
+        }
+        try {
+          const tab = await chrome.tabs.get(parsedRequest.tabId);
+          const nextPinned = !Boolean(tab.pinned);
+          const updatedTab = await chrome.tabs.update(parsedRequest.tabId, {
+            pinned: nextPinned,
+          });
+          sendResponse({
+            success: true,
+            pinned: Boolean(updatedTab?.pinned ?? nextPinned),
+            index: updatedTab?.index,
+          });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to toggle pin:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+
       case "toggleMute":
         if (!parsedRequest.tabId || typeof parsedRequest.tabId !== "number") {
           sendResponse({ success: false, error: "Invalid tab ID" });
@@ -547,6 +582,56 @@ export async function handleMessage(
         }
         break;
       }
+
+      case "searchWeb": {
+        const query =
+          typeof parsedRequest.query === "string"
+            ? parsedRequest.query.trim()
+            : "";
+        if (!query) {
+          sendResponse({ success: false, error: "Empty search query" });
+          return;
+        }
+        try {
+          const targetWindowId = await resolveTargetNormalWindowId(sender);
+          const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+          const created = await chrome.tabs.create({
+            url: searchUrl,
+            active: true,
+            ...(targetWindowId !== null ? { windowId: targetWindowId } : {}),
+          });
+          if (created.windowId) {
+            await chrome.windows
+              .update(created.windowId, { focused: true })
+              .catch(() => {});
+          }
+          sendResponse({ success: true, tabId: created.id });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to open web search:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "openTabFlow":
+        try {
+          await showTabFlow();
+          sendResponse({ success: true });
+        } catch (error: unknown) {
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+
+      case "openQuickSwitch":
+        try {
+          if (showQuickSwitch) {
+            await showQuickSwitch();
+          }
+          sendResponse({ success: true });
+        } catch (error: unknown) {
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
 
       case "openOptionsPage":
         try {

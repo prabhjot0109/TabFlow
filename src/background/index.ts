@@ -624,8 +624,11 @@ async function handleShowTabFlow(): Promise<void> {
       // Ignore detection errors and proceed with normal flow
     }
 
-    const currentWindow = await chrome.windows.getCurrent();
-    if (typeof currentWindow.id !== "number") {
+    const currentWindow = await chrome.windows.getLastFocused({
+      populate: false,
+      windowTypes: ["normal"],
+    }).catch(() => null) ?? await chrome.windows.getCurrent();
+    if (typeof currentWindow?.id !== "number") {
       console.warn("[INJECT] No current window ID found");
       return;
     }
@@ -635,7 +638,7 @@ async function handleShowTabFlow(): Promise<void> {
     // overlay) and before we build the payload, so the payload carries it.
     const [activeTab] = await chrome.tabs.query({
       active: true,
-      currentWindow: true,
+      windowId: currentWindow.id,
     });
 
     if (!activeTab || typeof activeTab.id !== "number") {
@@ -710,7 +713,10 @@ async function handleShowTabFlow(): Promise<void> {
 }
 
 // Handle Quick Switch (Alt+Q) - Alt+Tab style switching without search
-async function handleQuickSwitch(commandTab?: chrome.tabs.Tab): Promise<void> {
+async function handleQuickSwitch(
+  commandTab?: chrome.tabs.Tab,
+  options: { fromToolbarPopup?: boolean } = {},
+): Promise<void> {
   beginInvocation();
 
   // FAST PATH: If Quick Switch popup already exists, cycle selection and return
@@ -779,8 +785,11 @@ async function handleQuickSwitch(commandTab?: chrome.tabs.Tab): Promise<void> {
       typeof commandTab?.windowId === "number" ? commandTab.windowId : undefined;
 
     if (!activeTab || typeof activeTab.id !== "number" || typeof targetWindowId !== "number") {
-      const currentWindow = await chrome.windows.getCurrent();
-      targetWindowId = currentWindow.id;
+      const currentWindow =
+        (await chrome.windows
+          .getLastFocused({ populate: false, windowTypes: ["normal"] })
+          .catch(() => null)) ?? (await chrome.windows.getCurrent());
+      targetWindowId = currentWindow?.id;
       const [queriedTab] = await chrome.tabs.query({
         active: true,
         windowId: targetWindowId,
@@ -808,10 +817,13 @@ async function handleQuickSwitch(commandTab?: chrome.tabs.Tab): Promise<void> {
     // The command invocation grants activeTab for this tab, so refresh its
     // preview now — awaited and taken before the overlay is drawn so the
     // overlay isn't captured. Returns instantly when the cache is fresh.
-    const [invokedViaAltShortcut] = await Promise.all([
+    const [detectedAltShortcut] = await Promise.all([
       isQuickSwitchAltCommand(),
       capturable ? captureInvokedTab(activeTab) : Promise.resolve(),
     ]);
+    const invokedViaAltShortcut = options.fromToolbarPopup
+      ? false
+      : detectedAltShortcut;
 
     if (typeof targetWindowId !== "number") {
       console.warn("[QUICK SWITCH] No current window ID found");
@@ -884,6 +896,7 @@ if (
       sendResponse,
       screenshotCache,
       handleShowTabFlow,
+      () => handleQuickSwitch(undefined, { fromToolbarPopup: true }),
     );
     return true; // Keep channel open for async response
   });

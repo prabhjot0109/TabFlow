@@ -38,6 +38,7 @@ import {
   getScopedTabs,
   isTabMediaCandidate,
   shouldShowWindowToggle,
+  sortTabsPinnedFirst,
   type WindowScope,
 } from "./input/tab-filter";
 
@@ -1117,6 +1118,93 @@ export function duplicateTab(tabId: number) {
   }
 }
 
+export function togglePin(tabId: number): void {
+  try {
+    if (!tabId || typeof tabId !== "number") return;
+
+    chrome.runtime.sendMessage({ action: "togglePin", tabId }, (response) => {
+      if (chrome.runtime.lastError) {
+        console.error(
+          "[Tab Flow] Error toggling pin:",
+          chrome.runtime.lastError.message,
+        );
+        return;
+      }
+
+      if (response && response.success) {
+        const isPinned = Boolean(response.pinned);
+        const nextIndex =
+          typeof response.index === "number" ? response.index : undefined;
+        updateTrackedTabState(tabId, (tab) => {
+          tab.pinned = isPinned;
+          if (typeof nextIndex === "number") {
+            tab.index = nextIndex;
+          }
+        });
+
+        state.allTabs = sortTabsPinnedFirst(state.allTabs);
+        state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+        state.currentTabs = state.activeTabs;
+
+        if (state.viewMode === "active" && !state.history.active && !state.webSearch.active) {
+          const query = state.domCache.searchBox?.value?.trim() || "";
+          state.filteredTabs = filterActiveTabs({
+            allTabs: state.allTabs,
+            windowScope: state.windowScope,
+            selectedGroupId: state.selectedGroupId,
+            mediaFilterActive: state.mediaFilterActive,
+            duplicatesFilterActive: state.duplicatesFilterActive,
+            activeTabId: state.activeTabId,
+            query,
+          });
+
+          const movedIndex = state.filteredTabs.findIndex(
+            (tab) => tab.id === tabId,
+          );
+          if (movedIndex !== -1) {
+            state.selectedIndex = movedIndex;
+          }
+
+          if (shouldUseVirtualRendering(state.filteredTabs.length)) {
+            renderTabsVirtual(state.filteredTabs);
+          } else {
+            renderTabsStandard(state.filteredTabs);
+          }
+        }
+      } else if (response?.error) {
+        showOverlayNotice(String(response.error));
+      }
+    });
+  } catch (error) {
+    console.error("[Tab Flow] Exception in togglePin:", error);
+  }
+}
+
+export function openWebSearch(query: string): void {
+  const trimmed = query.trim();
+  if (!trimmed) return;
+
+  try {
+    chrome.runtime.sendMessage(
+      { action: "searchWeb", query: trimmed },
+      (response) => {
+        if (chrome.runtime.lastError || !response?.success) {
+          window.open(
+            `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`,
+            "_blank",
+          );
+        }
+      },
+    );
+  } catch {
+    window.open(
+      `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`,
+      "_blank",
+    );
+  }
+  closeOverlay();
+}
+
 export function toggleMute(tabId: number, btnElement?: HTMLElement | null) {
   try {
     if (!tabId) return;
@@ -2037,6 +2125,13 @@ export function executeCommandById(commandId: CommandId): void {
       if (targetTab?.id) {
         leaveCommandMode(true);
         duplicateTab(targetTab.id);
+      }
+      break;
+
+    case "toggle-pin":
+      if (targetTab?.id) {
+        leaveCommandMode(true);
+        togglePin(targetTab.id);
       }
       break;
 

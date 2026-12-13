@@ -13,6 +13,8 @@
 // returns first for any pair of real tabs — so it was pure cost: a debounced
 // chrome.storage.local write on every tab switch, plus a storage read and a
 // full tabs.query on first open, to build an ordering nothing consumed.
+import { sortTabsPinnedFirst } from "../../content/input/tab-filter";
+
 export function sortTabsByRecent<T extends chrome.tabs.Tab>(tabs: T[]): T[] {
   return [...tabs].sort((a, b) => {
     const aLastAccessed = a.lastAccessed ?? 0;
@@ -27,4 +29,8 @@ export function sortTabsByRecent<T extends chrome.tabs.Tab>(tabs: T[]): T[] {
     // position, where a higher index is the more recently opened tab.
     return (b.index ?? 0) - (a.index ?? 0);
   });
+}
+
+export function sortTabsForFlow<T extends chrome.tabs.Tab>(tabs: T[]): T[] {
+  return sortTabsPinnedFirst(tabs);
 }

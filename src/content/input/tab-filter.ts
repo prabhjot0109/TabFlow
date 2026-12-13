@@ -31,6 +31,37 @@ export function getScopedTabs(allTabs: Tab[], windowScope: WindowScope): Tab[] {
   return allTabs.filter((tab) => tab.windowId === windowScope);
 }
 
+export function sortTabsPinnedFirst<
+  T extends { pinned?: boolean; lastAccessed?: number; index?: number },
+>(tabs: T[]): T[] {
+  return [...tabs].sort((a, b) => {
+    const aPinned = a.pinned ? 1 : 0;
+    const bPinned = b.pinned ? 1 : 0;
+    if (aPinned !== bPinned) {
+      return bPinned - aPinned;
+    }
+
+    if (aPinned === 1) {
+      // Pinned tabs stay anchored at the front in stable tab-strip order.
+      const aIndex =
+        typeof a.index === "number" ? a.index : Number.MAX_SAFE_INTEGER;
+      const bIndex =
+        typeof b.index === "number" ? b.index : Number.MAX_SAFE_INTEGER;
+      if (aIndex !== bIndex) {
+        return aIndex - bIndex;
+      }
+    }
+
+    const aLast = a.lastAccessed ?? 0;
+    const bLast = b.lastAccessed ?? 0;
+    if (aLast !== bLast) {
+      return bLast - aLast;
+    }
+
+    return (b.index ?? 0) - (a.index ?? 0);
+  });
+}
+
 export function cycleWindowScope(
   windows: WindowInfo[],
   currentScope: WindowScope,

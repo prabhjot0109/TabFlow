@@ -9,11 +9,13 @@ import {
   stepShortcutsSelection,
   switchToTab,
   toggleMute,
+  togglePin,
   togglePlayPause,
   controlTabMedia,
   restoreSession,
   closeTab,
   duplicateTab,
+  openWebSearch,
   switchToActive,
   switchToRecent,
   createGroup,
@@ -132,11 +134,7 @@ export function handleGridClick(e: MouseEvent) {
     if (tabCard.dataset.webSearch === "1") {
       const query = tabCard.dataset.searchQuery;
       if (query) {
-        window.open(
-          `https://www.google.com/search?q=${encodeURIComponent(query)}`,
-          "_blank"
-        );
-        closeOverlay();
+        openWebSearch(query);
       }
       return;
     }
@@ -161,7 +159,7 @@ function getSelectedCardButton(selector: string): HTMLElement | null {
 }
 
 function handleMediaShortcut(e: KeyboardEvent): boolean {
-  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  if (!e.altKey || e.ctrlKey || e.metaKey) return false;
   if (
     state.commandMode.active ||
     state.viewMode === "recent" ||
@@ -174,6 +172,15 @@ function handleMediaShortcut(e: KeyboardEvent): boolean {
   if (!tab?.id || tab.id < 0) return false;
 
   const key = e.key.toLowerCase();
+  if (e.shiftKey) {
+    if (key === "p") {
+      e.preventDefault();
+      togglePin(tab.id);
+      return true;
+    }
+    return false;
+  }
+
   if (key === "g") {
     e.preventDefault();
     createGroup(tab.id);
@@ -301,11 +308,7 @@ function handleTabKey(e: KeyboardEvent, rawValue: string): void {
     }
   } else if (!trimmedVal.startsWith(";")) {
     // Has text and not in history mode: search Google directly
-    window.open(
-      `https://www.google.com/search?q=${encodeURIComponent(trimmedVal)}`,
-      "_blank",
-    );
-    closeOverlay();
+    openWebSearch(trimmedVal);
   } else {
     // Already in special mode: just navigate
     selectNext();
@@ -518,11 +521,7 @@ export function handleKeyDown(e: KeyboardEvent) {
             if (selectedTab.isWebSearch) {
               const q = (selectedTab.searchQuery || "").trim();
               if (q) {
-                window.open(
-                  `https://www.google.com/search?q=${encodeURIComponent(q)}`,
-                  "_blank"
-                );
-                closeOverlay();
+                openWebSearch(q);
               }
             } else if (state.viewMode === "recent" && selectedTab.sessionId) {
               restoreSession(selectedTab.sessionId);
@@ -823,14 +822,8 @@ export function handleSearchKeydown(e: KeyboardEvent) {
 
         if (state.viewMode === "recent" && selectedTab?.sessionId) {
           restoreSession(selectedTab.sessionId);
-        } else if (selectedTab?.isWebSearch) {
-          window.open(
-            `https://www.google.com/search?q=${encodeURIComponent(
-              selectedTab.searchQuery!
-            )}`,
-            "_blank"
-          );
-          closeOverlay();
+        } else if (selectedTab?.isWebSearch && selectedTab.searchQuery) {
+          openWebSearch(selectedTab.searchQuery);
         } else if (selectedTab?.id && selectedTab.id >= 0) {
           switchToTab(selectedTab.id);
         }

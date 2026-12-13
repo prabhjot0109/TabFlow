@@ -16,6 +16,7 @@ export type CommandCategory =
 export type BuiltinCommandId =
   | "switch-tab"
   | "duplicate-tab"
+  | "toggle-pin"
   | "create-group"
   | "close-tab"
   | "media-play-pause"
@@ -45,6 +46,7 @@ export type CommandId = BuiltinCommandId | `filter-group:${number}`;
 export type CommandIconName =
   | "arrow-right"
   | "copy"
+  | "pin"
   | "folder-plus"
   | "close"
   | "play"
@@ -194,6 +196,21 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
       keywords: ["clone", "copy", "duplicate", "backtick"],
       enabled: canActOnOpenTab,
       disabledReason: "Select an open tab",
+      showInPalette: true,
+      showInCheatSheet: true,
+    },
+    {
+      id: "toggle-pin",
+      category: "selected-tab",
+      categoryLabel: CATEGORY_LABELS["selected-tab"],
+      cheatSheetGroup: "selected-tab",
+      title: target?.pinned ? "Unpin Selected Tab" : "Pin Selected Tab",
+      icon: "pin",
+      shortcut: ["Alt", "Shift", "P"],
+      keywords: ["pin", "unpin", "lock", "keep"],
+      enabled: canActOnOpenTab,
+      disabledReason: "Select an open tab",
+      active: Boolean(target?.pinned),
       showInPalette: true,
       showInCheatSheet: true,
     },

@@ -245,7 +245,7 @@ export async function buildFlowPayload(
       normalWindowIds.has(tab.windowId),
   );
 
-  const sortedTabs = tabTracker.sortTabsByRecent(tabsWithIds);
+  const sortedTabs = tabTracker.sortTabsForFlow(tabsWithIds);
   const windows = buildWindowInfos(normalWindows, windowId, sortedTabs);
   const windowLabelMap = new Map<number, string>(
     windows.map((win) => [win.id, win.shortLabel]),

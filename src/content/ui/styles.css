@@ -1027,14 +1027,42 @@
   z-index: 50 !important;
 }
 
-/* Pinned indicator */
-.tab-card.pinned::after {
-  content: "📌";
+/* Pinned indicator badge (grid top-left pill; list inline pill) */
+.tab-pin-badge {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  font-size: 12px;
-  z-index: 5;
+  top: 10px;
+  left: 10px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  color: var(--btn-color);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.tab-pin-badge svg {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.tab-flow-grid.list-view .tab-pin-badge,
+.tab-flow-grid.search-mode .tab-pin-badge {
+  position: static;
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 7px;
+  background: var(--bg-glass);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
 }
 
 /* Audio indicator */
@@ -1270,6 +1298,46 @@
   line-height: 1.1;
   letter-spacing: 0.01em;
   white-space: nowrap;
+}
+
+.duplicate-role-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.duplicate-role-badge.keep {
+  background: rgba(89, 212, 153, 0.14);
+  border: 1px solid rgba(89, 212, 153, 0.35);
+  color: var(--success);
+}
+
+.duplicate-role-badge.extra {
+  background: rgba(255, 107, 107, 0.14);
+  border: 1px solid rgba(255, 107, 107, 0.32);
+  color: var(--danger);
+}
+
+@media (prefers-color-scheme: light) {
+  .duplicate-role-badge.keep {
+    background: rgba(18, 128, 76, 0.1);
+    border-color: rgba(18, 128, 76, 0.28);
+    color: #137345;
+  }
+
+  .duplicate-role-badge.extra {
+    background: rgba(217, 48, 37, 0.1);
+    border-color: rgba(217, 48, 37, 0.26);
+    color: #c5221f;
+  }
 }
 
 .tab-card.selected .window-badge {
