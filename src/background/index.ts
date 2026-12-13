@@ -9,7 +9,9 @@ import { PERF_CONFIG } from "./config";
 import { LRUCache } from "./cache/lru-cache";
 import { perfMetrics } from "./utils/performance";
 import * as mediaTracker from "./services/media-tracker";
+import * as mediaController from "./services/media-controller";
 import * as screenshot from "./services/screenshot";
+import mediaObserverPath from "../content/media-observer.ts?script";
 import {
   buildFlowPayload,
   buildQuickSwitchPayload,
@@ -23,6 +25,7 @@ import {
 } from "./handlers/messages";
 import { getCenteredPopupBounds } from "../shared/panel";
 import {
+  hasBroadHostAccess,
   hasBroadHostAccessSync,
   trackBroadHostAccess,
 } from "../shared/host-access";
@@ -210,6 +213,69 @@ async function openQuickSwitchPopup(
 // INITIALIZATION
 // ============================================================================
 
+const MEDIA_OBSERVER_SCRIPT_ID = "tabflow-media-observer";
+
+async function bootstrapOpenMediaTabs(): Promise<void> {
+  try {
+    const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
+    const targets = tabs.filter(
+      (tab): tab is chrome.tabs.Tab & { id: number } =>
+        typeof tab.id === "number" && !tab.discarded,
+    );
+
+    await Promise.allSettled(
+      targets.map(async (tab) => {
+        await mediaController.installMediaHookInTab(tab.id);
+        await chrome.scripting
+          .executeScript({
+            target: { tabId: tab.id, allFrames: true },
+            files: [mediaObserverPath],
+          })
+          .catch(() => {});
+        await mediaController.probeTabMedia(tab.id);
+      }),
+    );
+  } catch (error) {
+    console.debug("[MEDIA] Failed to bootstrap open tabs:", error);
+  }
+}
+
+async function syncMediaScriptRegistration(hasAccess: boolean): Promise<void> {
+  if (typeof chrome === "undefined" || !chrome.scripting) return;
+
+  try {
+    const existing = await chrome.scripting
+      .getRegisteredContentScripts({ ids: [MEDIA_OBSERVER_SCRIPT_ID] })
+      .catch(() => []);
+
+    if (!hasAccess) {
+      if (existing.length > 0) {
+        await chrome.scripting
+          .unregisterContentScripts({ ids: [MEDIA_OBSERVER_SCRIPT_ID] })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    if (existing.length === 0) {
+      await chrome.scripting.registerContentScripts([
+        {
+          id: MEDIA_OBSERVER_SCRIPT_ID,
+          js: [mediaObserverPath],
+          matches: ["http://*/*", "https://*/*"],
+          allFrames: true,
+          runAt: "document_idle",
+          persistAcrossSessions: false,
+        },
+      ]);
+    }
+
+    void bootstrapOpenMediaTabs();
+  } catch (error) {
+    console.debug("[MEDIA] Failed to sync dynamic media script:", error);
+  }
+}
+
 async function initialize(): Promise<void> {
   log("═══════════════════════════════════════════════════════");
   log("Visual Tab Flow - Performance Optimized (Modular)");
@@ -232,6 +298,18 @@ async function initialize(): Promise<void> {
   // Load persisted data
   await mediaTracker.loadTabsWithMedia();
   await screenshot.loadQualityTierFromStorage();
+
+  await syncMediaScriptRegistration(hasBroadHostAccessSync());
+
+  if (typeof chrome !== "undefined" && chrome.permissions) {
+    const handlePermissionChange = () => {
+      void hasBroadHostAccess().then((granted) => {
+        void syncMediaScriptRegistration(granted);
+      });
+    };
+    chrome.permissions.onAdded.addListener(handlePermissionChange);
+    chrome.permissions.onRemoved.addListener(handlePermissionChange);
+  }
 
   // Initialize tabs after a short delay
   setTimeout(() => {
@@ -389,22 +467,41 @@ if (typeof chrome !== "undefined" && chrome.tabs) {
 
   // Listen for tab updates
   chrome.tabs.onUpdated.addListener(
-    (tabId: number, changeInfo: chrome.tabs.OnUpdatedInfo) => {
+    (
+      tabId: number,
+      changeInfo: chrome.tabs.OnUpdatedInfo,
+      tab: chrome.tabs.Tab,
+    ) => {
       try {
         if (changeInfo.status === "loading") {
           mediaTracker.removeMediaTab(tabId);
+          if (
+            hasBroadHostAccessSync() &&
+            tab.url &&
+            /^https?:\/\//i.test(tab.url)
+          ) {
+            void mediaController.installMediaHookInTab(tabId);
+          }
         }
 
-        // Track audible state in both directions. Only handling the `true`
-        // edge left tabs pinned as "playing" forever once their audio stopped,
-        // because nothing else clears the flag for tabs without a content
-        // script. `hasMedia` stays sticky on the way down — a silent tab still
-        // has a media element worth offering controls for.
         if (changeInfo.audible !== undefined) {
-          mediaTracker.reportMediaState(tabId, {
-            hasMedia: changeInfo.audible,
-            isPlaying: changeInfo.audible,
-          });
+          mediaTracker.reportAudibleChange(
+            tabId,
+            changeInfo.audible,
+            Boolean(tab.mutedInfo?.muted),
+          );
+        }
+
+        if (changeInfo.mutedInfo !== undefined) {
+          if (tab.mutedInfo?.muted) {
+            mediaTracker.reportMediaState(
+              tabId,
+              { hasMedia: true },
+              mediaTracker.AUDIBLE_SIGNAL_FRAME_ID,
+            );
+          } else if (!tab.audible) {
+            mediaTracker.reportAudibleChange(tabId, false, false);
+          }
         }
       } catch (e) {
         console.debug("[TAB] Error in onUpdated:", e);
@@ -451,6 +548,39 @@ if (typeof chrome !== "undefined" && chrome.commands) {
       handleQuickSwitch(tab);
     }
   });
+}
+
+async function probeUnprobedMediaTabs(windowId: number): Promise<void> {
+  if (!hasBroadHostAccessSync()) return;
+
+  try {
+    const tabs = await chrome.tabs.query({ windowId });
+    const candidates = tabs.filter(
+      (tab): tab is chrome.tabs.Tab & { id: number } =>
+        typeof tab.id === "number" &&
+        !tab.discarded &&
+        Boolean(tab.url && /^https?:\/\//i.test(tab.url)) &&
+        !mediaTracker.hasRealFrameReport(tab.id),
+    );
+    if (candidates.length === 0) return;
+
+    // Prioritize audible/muted tabs first, cap total to keep overlay open <100ms.
+    candidates.sort(
+      (a, b) =>
+        Number(Boolean(b.audible || b.mutedInfo?.muted)) -
+        Number(Boolean(a.audible || a.mutedInfo?.muted)),
+    );
+    const batch = candidates.slice(0, 12);
+
+    await Promise.race([
+      Promise.allSettled(
+        batch.map((tab) => mediaController.probeTabMedia(tab.id)),
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 40)),
+    ]);
+  } catch {
+    // Ignore probe errors
+  }
 }
 
 // Handle showing the Tab Flow - OPTIMIZED FOR <100ms
@@ -509,9 +639,11 @@ async function handleShowTabFlow(): Promise<void> {
     }
 
     const capturable = screenshot.isTabCapturable(activeTab);
-    if (capturable) {
-      await captureInvokedTab(activeTab);
-    }
+    await Promise.all([
+      capturable ? captureInvokedTab(activeTab) : Promise.resolve(),
+      capturable ? mediaController.probeTabMedia(activeTab.id) : Promise.resolve(null),
+      probeUnprobedMediaTabs(currentWindow.id),
+    ]);
 
     const { tabs: tabsData, groups: groupsData } = await buildFlowPayload(
       currentWindow.id,

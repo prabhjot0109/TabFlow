@@ -19,7 +19,9 @@ function toSharedTab(
   screenshotData: string | null,
   fallbackMetadata?: { title: string; favIconUrl?: string }
 ): Tab {
-  const isPlaying = mediaTracker.isMediaPlaying(tab.id) || Boolean(tab.audible);
+  const summary = mediaTracker.getTabMediaSummary(tab.id);
+  const isPlaying = summary.isPlaying || Boolean(tab.audible);
+  const isMuted = Boolean(tab.mutedInfo?.muted);
 
   return {
     id: tab.id,
@@ -32,9 +34,12 @@ function toSharedTab(
     active: tab.active,
     audible: tab.audible,
     isPlaying,
+    canPrev: summary.canPrev,
+    canNext: summary.canNext,
+    mediaTitle: summary.mediaTitle,
     mutedInfo: tab.mutedInfo,
     groupId: tab.groupId,
-    hasMedia: mediaTracker.hasMedia(tab.id) || isPlaying,
+    hasMedia: summary.hasMedia || isPlaying || isMuted,
   };
 }
 

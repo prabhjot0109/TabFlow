@@ -351,6 +351,63 @@
   letter-spacing: 0.05em;
 }
 
+.tab-flow-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tab-flow-media-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tab-flow-media-bar.hidden {
+  display: none;
+}
+
+.media-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-glass);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.media-toolbar-btn:hover {
+  background: var(--bg-glass-hover);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.media-toolbar-btn.active {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--text-primary);
+}
+
+@media (prefers-color-scheme: light) {
+  .media-toolbar-btn.active {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.16);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+}
+
 .tab-flow-view-toggle {
   display: flex;
   align-items: center;
@@ -520,18 +577,26 @@
 }
 
 .tab-flow-grid.list-view .tab-play-btn,
+.tab-flow-grid.list-view .tab-prev-btn,
+.tab-flow-grid.list-view .tab-next-btn,
 .tab-flow-grid.list-view .tab-mute-btn {
-  opacity: 0.6;
+  opacity: 0;
 }
 
 .tab-flow-grid.list-view .tab-card:hover .tab-play-btn,
+.tab-flow-grid.list-view .tab-card:hover .tab-prev-btn,
+.tab-flow-grid.list-view .tab-card:hover .tab-next-btn,
 .tab-flow-grid.list-view .tab-card:hover .tab-mute-btn,
 .tab-flow-grid.list-view .tab-play-btn.playing,
 .tab-flow-grid.list-view .tab-play-btn.visible,
+.tab-flow-grid.list-view .tab-prev-btn.visible,
+.tab-flow-grid.list-view .tab-next-btn.visible,
 .tab-flow-grid.list-view .tab-mute-btn.muted,
 .tab-flow-grid.list-view .tab-mute-btn.visible,
 .tab-flow-grid.list-view .tab-card.is-playing .tab-play-btn,
 .tab-flow-grid.list-view .tab-card.has-media .tab-play-btn,
+.tab-flow-grid.list-view .tab-card.has-media .tab-prev-btn,
+.tab-flow-grid.list-view .tab-card.has-media .tab-next-btn,
 .tab-flow-grid.list-view .tab-card.has-media .tab-mute-btn,
 .tab-flow-grid.list-view .tab-card.is-audible .tab-play-btn,
 .tab-flow-grid.list-view .tab-card.is-audible .tab-mute-btn,
@@ -560,26 +625,40 @@
 }
 
 .tab-flow-grid.recent-mode .tab-play-btn,
+.tab-flow-grid.recent-mode .tab-prev-btn,
+.tab-flow-grid.recent-mode .tab-next-btn,
 .tab-flow-grid.recent-mode .tab-mute-btn,
 .tab-flow-grid.search-mode .tab-play-btn,
+.tab-flow-grid.search-mode .tab-prev-btn,
+.tab-flow-grid.search-mode .tab-next-btn,
 .tab-flow-grid.search-mode .tab-mute-btn {
-  opacity: 0.6;
+  opacity: 0;
 }
 
 .tab-flow-grid.recent-mode .tab-card:hover .tab-play-btn,
+.tab-flow-grid.recent-mode .tab-card:hover .tab-prev-btn,
+.tab-flow-grid.recent-mode .tab-card:hover .tab-next-btn,
 .tab-flow-grid.recent-mode .tab-card:hover .tab-mute-btn,
 .tab-flow-grid.search-mode .tab-card:hover .tab-play-btn,
+.tab-flow-grid.search-mode .tab-card:hover .tab-prev-btn,
+.tab-flow-grid.search-mode .tab-card:hover .tab-next-btn,
 .tab-flow-grid.search-mode .tab-card:hover .tab-mute-btn,
 .tab-flow-grid.recent-mode .tab-card.is-playing .tab-play-btn,
 .tab-flow-grid.search-mode .tab-card.is-playing .tab-play-btn,
 .tab-flow-grid.recent-mode .tab-card.has-media .tab-play-btn,
+.tab-flow-grid.recent-mode .tab-card.has-media .tab-prev-btn,
+.tab-flow-grid.recent-mode .tab-card.has-media .tab-next-btn,
 .tab-flow-grid.recent-mode .tab-card.has-media .tab-mute-btn,
 .tab-flow-grid.search-mode .tab-card.has-media .tab-play-btn,
+.tab-flow-grid.search-mode .tab-card.has-media .tab-prev-btn,
+.tab-flow-grid.search-mode .tab-card.has-media .tab-next-btn,
 .tab-flow-grid.search-mode .tab-card.has-media .tab-mute-btn,
 .tab-flow-grid.recent-mode .tab-card.is-audible .tab-play-btn,
 .tab-flow-grid.recent-mode .tab-card.is-audible .tab-mute-btn,
 .tab-flow-grid.search-mode .tab-card.is-audible .tab-play-btn,
-.tab-flow-grid.search-mode .tab-card.is-audible .tab-mute-btn {
+.tab-flow-grid.search-mode .tab-card.is-audible .tab-mute-btn,
+.tab-flow-grid.recent-mode .tab-card.is-muted .tab-mute-btn,
+.tab-flow-grid.search-mode .tab-card.is-muted .tab-mute-btn {
   opacity: 1;
 }
 
@@ -1005,8 +1084,52 @@
   /* Positioned above the info section in grid view */
   right: 12px;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   z-index: 10;
+}
+
+/* Previous / Next Track Buttons */
+.tab-prev-btn,
+.tab-next-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--btn-color);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity var(--transition-fast),
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.tab-card:hover .tab-prev-btn,
+.tab-card:hover .tab-next-btn,
+.tab-prev-btn.visible,
+.tab-next-btn.visible,
+.tab-card.has-media .tab-prev-btn,
+.tab-card.has-media .tab-next-btn {
+  opacity: 0.85;
+}
+
+.tab-prev-btn:hover,
+.tab-next-btn:hover {
+  background: var(--btn-bg-hover);
+  border-color: var(--btn-border);
+  color: var(--btn-color);
+  opacity: 1;
+}
+
+.tab-prev-btn svg,
+.tab-next-btn svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* Play/Pause Button */
@@ -1107,6 +1230,48 @@
 .tab-mute-btn svg {
   width: 12px;
   height: 12px;
+}
+
+/* Inline Notice Bar */
+.tab-flow-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(255, 180, 60, 0.1);
+  color: var(--text-primary);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.tab-flow-notice.hidden {
+  display: none;
+}
+
+.tab-flow-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.tab-flow-notice-action {
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hover);
+  background: var(--bg-glass-hover);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab-flow-notice-action:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
 }
 
 /* Footer/Help - Raycast-style Action Bar */

@@ -1,5 +1,11 @@
 import { state } from "../state";
-import { renderHelpText, switchToActive, switchToRecent } from "../actions";
+import {
+  isTabMediaCandidate,
+  renderHelpText,
+  switchToActive,
+  switchToRecent,
+  syncMediaToolbar,
+} from "../actions";
 import {
   renderTabsStandard,
   renderTabsVirtual,
@@ -247,6 +253,7 @@ export function handleSearch(e: Event) {
       // This is more reliable than tracking history ourselves
       const historyData = getNavigationHistory();
       log("[Tab Flow] Navigation API history:", historyData);
+      syncMediaToolbar();
       renderHistoryView(historyData);
       return;
     }
@@ -281,6 +288,7 @@ export function handleSearch(e: Event) {
       if (state.domCache.sectionTitle) {
         state.domCache.sectionTitle.textContent = "Web Search";
       }
+      syncMediaToolbar();
       resetGridScroll();
       renderTabsStandard(state.filteredTabs);
       return;
@@ -294,8 +302,13 @@ export function handleSearch(e: Event) {
     // Reset section title to default based on view mode
     if (state.domCache.sectionTitle) {
       state.domCache.sectionTitle.textContent =
-        state.viewMode === "recent" ? "Recently Closed" : "Opened Tabs";
+        state.viewMode === "recent"
+          ? "Recently Closed"
+          : state.mediaFilterActive
+            ? "Media Tabs"
+            : "Opened Tabs";
     }
+    syncMediaToolbar();
 
     // '.' quick toggle
     const isDeleteBackward =
@@ -312,21 +325,26 @@ export function handleSearch(e: Event) {
       return;
     }
 
+    const baseTabs =
+      state.viewMode === "active" && state.mediaFilterActive
+        ? state.currentTabs.filter(isTabMediaCandidate)
+        : state.currentTabs;
+
     if (!query) {
-      state.filteredTabs = state.currentTabs;
+      state.filteredTabs = baseTabs;
       state.selectedIndex = 0;
       resetGridScroll();
 
-      if (shouldUseVirtualRendering(state.currentTabs.length)) {
-        renderTabsVirtual(state.currentTabs);
+      if (shouldUseVirtualRendering(baseTabs.length)) {
+        renderTabsVirtual(baseTabs);
       } else {
-        renderTabsStandard(state.currentTabs);
+        renderTabsStandard(baseTabs);
       }
       return;
     }
 
     // Filter and Sort tabs using fuzzy match
-    const scoredTabs = state.currentTabs.map((tab) => {
+    const scoredTabs = baseTabs.map((tab) => {
       const titleMatch = fuzzyMatch(tab.title, query);
       const urlMatch = fuzzyMatch(tab.url, query);
 

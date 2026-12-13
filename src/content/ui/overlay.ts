@@ -1,6 +1,14 @@
 import { state, type Group, type Tab } from "../state";
 import { SHADOW_CSS, SHADOW_HOST_ID } from "./styles";
-import { closeOverlay, setViewMode } from "../actions";
+import {
+  closeOverlay,
+  hideOverlayNotice,
+  pauseAllMediaTabs,
+  setViewMode,
+  syncMediaToolbar,
+  toggleMediaFilter,
+  toggleMuteAllMediaTabs,
+} from "../actions";
 import {
   applyPanelStyleContract,
   syncPanelDensity,
@@ -428,7 +436,7 @@ export function createOverlay() {
   searchRow.appendChild(searchWrap);
   container.appendChild(searchRow);
 
-  // Section header with view toggle
+  // Section header with media toolbar + view toggle
   const sectionHeader = document.createElement("div");
   sectionHeader.className = "tab-flow-section-header";
 
@@ -436,6 +444,12 @@ export function createOverlay() {
   sectionTitle.className = "tab-flow-section-title";
   sectionTitle.textContent = "Opened Tabs";
   sectionTitle.id = "tab-flow-title";
+
+  const headerActions = document.createElement("div");
+  headerActions.className = "tab-flow-header-actions";
+
+  const mediaBar = document.createElement("div");
+  mediaBar.className = "tab-flow-media-bar hidden";
 
   const viewToggle = document.createElement("div");
   viewToggle.className = "tab-flow-view-toggle";
@@ -466,8 +480,11 @@ export function createOverlay() {
   viewToggle.appendChild(gridViewBtn);
   viewToggle.appendChild(listViewBtn);
 
+  headerActions.appendChild(mediaBar);
+  headerActions.appendChild(viewToggle);
+
   sectionHeader.appendChild(sectionTitle);
-  sectionHeader.appendChild(viewToggle);
+  sectionHeader.appendChild(headerActions);
   container.appendChild(sectionHeader);
 
   // Grid container with virtual scrolling support
@@ -477,6 +494,13 @@ export function createOverlay() {
   grid.setAttribute("role", "listbox");
   grid.setAttribute("aria-label", "Open tabs");
   container.appendChild(grid);
+
+  // Actionable notice bar (hidden unless an error/permission hint is shown)
+  const noticeBar = document.createElement("div");
+  noticeBar.className = "tab-flow-notice hidden";
+  noticeBar.setAttribute("role", "status");
+  noticeBar.setAttribute("aria-live", "polite");
+  container.appendChild(noticeBar);
 
   // Help text - Raycast-style action bar (centered)
   const helpText = document.createElement("div");
@@ -504,6 +528,22 @@ export function createOverlay() {
 
   // Event delegation for tab clicks (single listener)
   grid.addEventListener("click", handleGridClick);
+
+  // Media toolbar actions (Media filter, Pause all, Mute/Unmute all)
+  mediaBar.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest(
+      ".media-toolbar-btn"
+    ) as HTMLButtonElement | null;
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === "toggle-media-filter") {
+      toggleMediaFilter();
+    } else if (action === "pause-all-media") {
+      pauseAllMediaTabs();
+    } else if (action === "mute-all-media") {
+      toggleMuteAllMediaTabs();
+    }
+  });
 
   // View toggle click handlers
   viewToggle.addEventListener("click", (e) => {
@@ -544,6 +584,8 @@ export function createOverlay() {
     helpText,
     sectionTitle,
     tabHint,
+    mediaBar,
+    noticeBar,
   };
 
   shadowRoot.appendChild(overlay);
@@ -586,8 +628,10 @@ export function showTabFlow(
   // Always open fresh (do not persist last used modes)
   state.webSearch.active = false;
   state.history.active = false;
+  state.mediaFilterActive = false;
 
   createOverlay();
+  hideOverlayNotice();
 
   if (!state.overlay) {
     state.isOverlayVisible = false;
@@ -606,6 +650,7 @@ export function showTabFlow(
   state.groups = groups;
   state.filteredTabs = tabs;
   setViewMode("active");
+  syncMediaToolbar();
 
   // Clear any leftover mode styling from prior session
   if (state.domCache?.grid) {

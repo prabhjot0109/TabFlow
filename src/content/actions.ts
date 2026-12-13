@@ -1,15 +1,144 @@
-import { state } from "./state";
+import { state, type Tab } from "./state";
 import * as handlers from "./input/keyboard";
 import * as focus from "./input/focus";
 import {
+  buildPlayButtonTitle,
   cleanupTabRendering,
   renderTabsStandard,
   renderTabsVirtual,
   shouldUseVirtualRendering,
   createMediaIcon,
+  getEffectivePlaybackState,
 } from "./ui/rendering";
 import { releaseTabPayloadState } from "./memory";
 import { fuzzyMatch } from "./input/search";
+
+let noticeTimeout: ReturnType<typeof setTimeout> | null = null;
+
+export function isTabMediaCandidate(tab: Tab): boolean {
+  return Boolean(
+    tab.hasMedia ||
+      tab.isPlaying ||
+      tab.audible ||
+      tab.mutedInfo?.muted ||
+      tab.canPrev ||
+      tab.canNext,
+  );
+}
+
+export function showOverlayNotice(
+  message: string,
+  options: { showSettingsAction?: boolean; durationMs?: number } = {},
+): void {
+  const noticeBar = state.domCache.noticeBar;
+  if (!noticeBar) return;
+
+  if (noticeTimeout) {
+    clearTimeout(noticeTimeout);
+    noticeTimeout = null;
+  }
+
+  noticeBar.replaceChildren();
+
+  const text = document.createElement("span");
+  text.className = "tab-flow-notice-text";
+  text.textContent = message;
+  noticeBar.appendChild(text);
+
+  if (options.showSettingsAction) {
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = "tab-flow-notice-action";
+    actionBtn.textContent = "Open Settings";
+    actionBtn.addEventListener("click", () => {
+      chrome.runtime.sendMessage({ action: "openOptionsPage" }, () => {
+        if (chrome.runtime.lastError) {
+          // Ignore
+        }
+      });
+      closeOverlay();
+    });
+    noticeBar.appendChild(actionBtn);
+  }
+
+  noticeBar.classList.remove("hidden");
+
+  const duration = options.durationMs ?? 5000;
+  if (duration > 0) {
+    noticeTimeout = setTimeout(() => {
+      hideOverlayNotice();
+    }, duration);
+  }
+}
+
+export function hideOverlayNotice(): void {
+  if (noticeTimeout) {
+    clearTimeout(noticeTimeout);
+    noticeTimeout = null;
+  }
+  const noticeBar = state.domCache.noticeBar;
+  if (!noticeBar) return;
+  noticeBar.classList.add("hidden");
+  noticeBar.replaceChildren();
+}
+
+export function syncMediaToolbar(): void {
+  const mediaBar = state.domCache.mediaBar;
+  if (!mediaBar) return;
+
+  if (state.viewMode !== "active" || state.history.active || state.webSearch.active) {
+    mediaBar.classList.add("hidden");
+    mediaBar.replaceChildren();
+    return;
+  }
+
+  const mediaTabs = state.activeTabs.filter(isTabMediaCandidate);
+  if (mediaTabs.length === 0 && !state.mediaFilterActive) {
+    mediaBar.classList.add("hidden");
+    mediaBar.replaceChildren();
+    return;
+  }
+
+  const playingTabs = mediaTabs.filter((tab) => getEffectivePlaybackState(tab));
+  const anyUnmuted = mediaTabs.some((tab) => !tab.mutedInfo?.muted);
+
+  mediaBar.replaceChildren();
+
+  const filterBtn = document.createElement("button");
+  filterBtn.type = "button";
+  filterBtn.className = `media-toolbar-btn media-filter-btn${state.mediaFilterActive ? " active" : ""}`;
+  filterBtn.dataset.action = "toggle-media-filter";
+  filterBtn.setAttribute("aria-pressed", String(state.mediaFilterActive));
+  filterBtn.title = state.mediaFilterActive
+    ? "Show all open tabs"
+    : "Show only tabs with media or audio";
+  filterBtn.textContent = `Media (${mediaTabs.length})`;
+  mediaBar.appendChild(filterBtn);
+
+  if (playingTabs.length > 0) {
+    const pauseAllBtn = document.createElement("button");
+    pauseAllBtn.type = "button";
+    pauseAllBtn.className = "media-toolbar-btn";
+    pauseAllBtn.dataset.action = "pause-all-media";
+    pauseAllBtn.title = "Pause all playing tabs";
+    pauseAllBtn.textContent = "Pause all";
+    mediaBar.appendChild(pauseAllBtn);
+  }
+
+  if (mediaTabs.length > 0) {
+    const muteAllBtn = document.createElement("button");
+    muteAllBtn.type = "button";
+    muteAllBtn.className = `media-toolbar-btn${!anyUnmuted ? " active" : ""}`;
+    muteAllBtn.dataset.action = "mute-all-media";
+    muteAllBtn.title = anyUnmuted
+      ? "Mute all media tabs"
+      : "Unmute all media tabs";
+    muteAllBtn.textContent = anyUnmuted ? "Mute all" : "Unmute all";
+    mediaBar.appendChild(muteAllBtn);
+  }
+
+  mediaBar.classList.remove("hidden");
+}
 
 function updateToggleButton(
   btnElement: HTMLElement,
@@ -25,11 +154,26 @@ function updateToggleButton(
   btnElement.replaceChildren(createMediaIcon(iconName));
 }
 
-function getEffectivePlaybackState(tab: {
-  isPlaying?: boolean;
-  audible?: boolean;
-}): boolean {
-  return Boolean(tab.isPlaying ?? tab.audible);
+function buildActionIconButton(
+  className: string,
+  action: string,
+  iconName: "play" | "pause" | "mute" | "unmute" | "prev" | "next",
+  title: string,
+  tabId: number,
+  pressed?: boolean,
+): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = className;
+  btn.dataset.action = action;
+  btn.dataset.tabId = String(tabId);
+  btn.title = title;
+  btn.setAttribute("aria-label", title);
+  if (typeof pressed === "boolean") {
+    btn.setAttribute("aria-pressed", String(pressed));
+  }
+  btn.appendChild(createMediaIcon(iconName));
+  return btn;
 }
 
 function updateTrackedTabState(
@@ -58,6 +202,7 @@ function syncTabCardMediaState(tabId: number) {
   const grid = state.domCache.grid;
 
   if (!tab || !grid) {
+    syncMediaToolbar();
     return;
   }
 
@@ -65,38 +210,107 @@ function syncTabCardMediaState(tabId: number) {
     `.tab-card[data-tab-id="${tabId}"]`,
   ) as HTMLElement | null;
   if (!card) {
+    syncMediaToolbar();
     return;
   }
 
   const isPlaying = getEffectivePlaybackState(tab);
   const isMuted = Boolean(tab.mutedInfo?.muted);
   const isAudible = Boolean(tab.audible);
-  const hasMedia = Boolean(tab.hasMedia || isPlaying || isMuted);
+  const hasMedia = Boolean(tab.hasMedia || isPlaying || isMuted || isAudible);
 
   card.classList.toggle("has-media", hasMedia);
   card.classList.toggle("is-playing", isPlaying);
   card.classList.toggle("is-audible", isAudible);
   card.classList.toggle("is-muted", isMuted);
 
-  const playBtn = card.querySelector(".tab-play-btn") as HTMLElement | null;
-  if (playBtn) {
-    playBtn.classList.toggle("playing", isPlaying);
-    updateToggleButton(playBtn, {
-      title: isPlaying ? "Pause tab" : "Play tab",
-      pressed: isPlaying,
-      iconName: isPlaying ? "pause" : "play",
-    });
+  const controls = card.querySelector(".tab-media-controls") as HTMLElement | null;
+  if (controls) {
+    let prevBtn = controls.querySelector(".tab-prev-btn") as HTMLElement | null;
+    let playBtn = controls.querySelector(".tab-play-btn") as HTMLElement | null;
+    let nextBtn = controls.querySelector(".tab-next-btn") as HTMLElement | null;
+    let muteBtn = controls.querySelector(".tab-mute-btn") as HTMLElement | null;
+
+    if (hasMedia && tab.canPrev && !prevBtn) {
+      prevBtn = buildActionIconButton(
+        "tab-prev-btn visible",
+        "prev-track",
+        "prev",
+        "Previous track (Alt+[)",
+        tabId,
+      );
+      controls.prepend(prevBtn);
+    } else if ((!hasMedia || !tab.canPrev) && prevBtn) {
+      prevBtn.remove();
+    }
+
+    if (hasMedia) {
+      const playTitle = buildPlayButtonTitle(isPlaying, tab.mediaTitle);
+      if (!playBtn) {
+        playBtn = buildActionIconButton(
+          "tab-play-btn visible",
+          "play-pause",
+          isPlaying ? "pause" : "play",
+          playTitle,
+          tabId,
+          isPlaying,
+        );
+        if (muteBtn) {
+          controls.insertBefore(playBtn, muteBtn);
+        } else {
+          controls.appendChild(playBtn);
+        }
+      } else {
+        updateToggleButton(playBtn, {
+          title: playTitle,
+          pressed: isPlaying,
+          iconName: isPlaying ? "pause" : "play",
+        });
+      }
+      playBtn.classList.toggle("playing", isPlaying);
+    } else if (playBtn) {
+      playBtn.remove();
+    }
+
+    if (hasMedia && tab.canNext && !nextBtn) {
+      nextBtn = buildActionIconButton(
+        "tab-next-btn visible",
+        "next-track",
+        "next",
+        "Next track (Alt+])",
+        tabId,
+      );
+      if (muteBtn) {
+        controls.insertBefore(nextBtn, muteBtn);
+      } else {
+        controls.appendChild(nextBtn);
+      }
+    } else if ((!hasMedia || !tab.canNext) && nextBtn) {
+      nextBtn.remove();
+    }
+
+    if (!muteBtn) {
+      muteBtn = buildActionIconButton(
+        hasMedia ? "tab-mute-btn visible" : "tab-mute-btn",
+        "mute",
+        isMuted ? "mute" : "unmute",
+        isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
+        tabId,
+        isMuted,
+      );
+      controls.appendChild(muteBtn);
+    } else {
+      muteBtn.classList.toggle("visible", hasMedia);
+      muteBtn.classList.toggle("muted", isMuted);
+      updateToggleButton(muteBtn, {
+        title: isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
+        pressed: isMuted,
+        iconName: isMuted ? "mute" : "unmute",
+      });
+    }
   }
 
-  const muteBtn = card.querySelector(".tab-mute-btn") as HTMLElement | null;
-  if (muteBtn) {
-    muteBtn.classList.toggle("muted", isMuted);
-    updateToggleButton(muteBtn, {
-      title: isMuted ? "Unmute tab" : "Mute tab",
-      pressed: isMuted,
-      iconName: isMuted ? "mute" : "unmute",
-    });
-  }
+  syncMediaToolbar();
 }
 
 function createKbd(text: string): HTMLElement {
@@ -175,6 +389,9 @@ export function closeOverlay() {
       clearInterval(state.focusInterval);
       state.focusInterval = null;
     }
+
+    hideOverlayNotice();
+    state.mediaFilterActive = false;
 
     // Cleanup
     state.lastFullscreenElement = null;
@@ -263,6 +480,25 @@ export function restoreSession(sessionId: string) {
   }
 }
 
+function handleEmptyAfterTabRemoval(): void {
+  if (state.mediaFilterActive && state.activeTabs.length > 0) {
+    state.mediaFilterActive = false;
+    state.filteredTabs = state.activeTabs;
+    state.selectedIndex = 0;
+    if (state.domCache.sectionTitle) {
+      state.domCache.sectionTitle.textContent = "Opened Tabs";
+    }
+    if (shouldUseVirtualRendering(state.filteredTabs.length)) {
+      renderTabsVirtual(state.filteredTabs);
+    } else {
+      renderTabsStandard(state.filteredTabs);
+    }
+    syncMediaToolbar();
+    return;
+  }
+  closeOverlay();
+}
+
 function removeTabFromAllLists(tabId: number): void {
   state.currentTabs = state.currentTabs.filter((tab) => tab && tab.id !== tabId);
   state.filteredTabs = state.filteredTabs.filter((tab) => tab && tab.id !== tabId);
@@ -291,8 +527,9 @@ export function closeTab(tabId: number) {
         } else {
           renderTabsStandard(state.filteredTabs);
         }
+        syncMediaToolbar();
       } else {
-        closeOverlay();
+        handleEmptyAfterTabRemoval();
       }
       return;
     }
@@ -328,8 +565,9 @@ export function closeTab(tabId: number) {
             if (state.domCache.searchBox) {
               state.domCache.searchBox.focus();
             }
+            syncMediaToolbar();
           } else {
-            closeOverlay();
+            handleEmptyAfterTabRemoval();
           }
         }
       }
@@ -371,10 +609,13 @@ export function duplicateTab(tabId: number) {
               state.currentTabs = getRes.tabs;
               state.groups = getRes.groups || [];
 
-              // Re-apply current search query if any
+              // Re-apply current search query and media filter if any
               const query = state.domCache.searchBox?.value?.trim() || "";
+              const baseTabs = state.mediaFilterActive
+                ? state.currentTabs.filter(isTabMediaCandidate)
+                : state.currentTabs;
               if (query) {
-                const scoredTabs = state.currentTabs.map((tab) => {
+                const scoredTabs = baseTabs.map((tab) => {
                   const titleMatch = fuzzyMatch(tab.title, query);
                   const urlMatch = fuzzyMatch(tab.url, query);
                   const bestMatch = titleMatch.score > urlMatch.score ? titleMatch : urlMatch;
@@ -386,8 +627,9 @@ export function duplicateTab(tabId: number) {
                   .sort((a, b) => b.score - a.score)
                   .map((item) => item.tab);
               } else {
-                state.filteredTabs = state.currentTabs;
+                state.filteredTabs = baseTabs;
               }
+              syncMediaToolbar();
 
               // Restore selected index
               if (typeof selectedTabId === "number") {
@@ -420,7 +662,7 @@ export function duplicateTab(tabId: number) {
   }
 }
 
-export function toggleMute(tabId: number, btnElement: HTMLElement) {
+export function toggleMute(tabId: number, btnElement?: HTMLElement | null) {
   try {
     if (!tabId) return;
 
@@ -434,13 +676,13 @@ export function toggleMute(tabId: number, btnElement: HTMLElement) {
       }
 
       if (response && response.success) {
-        const isMuted = response.muted;
-        btnElement.classList.toggle("muted", Boolean(isMuted));
+        const isMuted = Boolean(response.muted);
+        btnElement?.classList.toggle("muted", isMuted);
 
         updateTrackedTabState(tabId, (tab) => {
           tab.mutedInfo = {
             ...(tab.mutedInfo || {}),
-            muted: Boolean(isMuted),
+            muted: isMuted,
           };
           tab.hasMedia = Boolean(tab.hasMedia || isMuted);
 
@@ -449,6 +691,8 @@ export function toggleMute(tabId: number, btnElement: HTMLElement) {
           }
         });
         syncTabCardMediaState(tabId);
+      } else if (response?.error) {
+        showOverlayNotice(String(response.error));
       }
     });
   } catch (error) {
@@ -456,7 +700,56 @@ export function toggleMute(tabId: number, btnElement: HTMLElement) {
   }
 }
 
-export function togglePlayPause(tabId: number, btnElement: HTMLElement) {
+function applyMediaControlResponse(
+  tabId: number,
+  response: {
+    success?: boolean;
+    hasMedia?: boolean;
+    playing?: boolean;
+    canPrev?: boolean;
+    canNext?: boolean;
+    mediaTitle?: string;
+    needsHostAccess?: boolean;
+    error?: string;
+  } | null | undefined,
+  btnElement?: HTMLElement | null,
+) {
+  if (!response) return;
+
+  if (typeof response.playing === "boolean") {
+    const isPlaying = response.playing;
+    btnElement?.classList.toggle("playing", isPlaying);
+
+    updateTrackedTabState(tabId, (tab) => {
+      tab.hasMedia =
+        typeof response.hasMedia === "boolean"
+          ? response.hasMedia
+          : Boolean(tab.hasMedia || isPlaying);
+      tab.isPlaying = isPlaying;
+      if (typeof response.canPrev === "boolean") {
+        tab.canPrev = response.canPrev;
+      }
+      if (typeof response.canNext === "boolean") {
+        tab.canNext = response.canNext;
+      }
+      if (typeof response.mediaTitle === "string") {
+        tab.mediaTitle = response.mediaTitle || undefined;
+      }
+      if (!isPlaying) {
+        tab.audible = false;
+      }
+    });
+    syncTabCardMediaState(tabId);
+  }
+
+  if (response.success === false && response.error) {
+    showOverlayNotice(response.error, {
+      showSettingsAction: Boolean(response.needsHostAccess),
+    });
+  }
+}
+
+export function togglePlayPause(tabId: number, btnElement?: HTMLElement | null) {
   try {
     if (!tabId) return;
 
@@ -470,28 +763,131 @@ export function togglePlayPause(tabId: number, btnElement: HTMLElement) {
           );
           return;
         }
-
-        if (response && typeof response.playing === "boolean") {
-          const isPlaying = response.playing;
-
-          btnElement.classList.toggle("playing", Boolean(isPlaying));
-          updateTrackedTabState(tabId, (tab) => {
-            tab.hasMedia =
-              typeof response.hasMedia === "boolean"
-                ? response.hasMedia
-                : Boolean(tab.hasMedia || isPlaying);
-            tab.isPlaying = isPlaying;
-            if (!isPlaying) {
-              tab.audible = false;
-            }
-          });
-          syncTabCardMediaState(tabId);
-        }
+        applyMediaControlResponse(tabId, response, btnElement);
       }
     );
   } catch (error) {
     console.error("[Tab Flow] Exception in togglePlayPause:", error);
   }
+}
+
+export function controlTabMedia(
+  tabId: number,
+  command: "next" | "previous" | "play" | "pause",
+  btnElement?: HTMLElement | null,
+) {
+  try {
+    if (!tabId) return;
+
+    chrome.runtime.sendMessage(
+      { action: "mediaControl", tabId, command },
+      (response) => {
+        if (chrome.runtime.lastError) {
+          console.error(
+            "[Tab Flow] Error controlling media:",
+            chrome.runtime.lastError
+          );
+          return;
+        }
+        applyMediaControlResponse(tabId, response, btnElement);
+      }
+    );
+  } catch (error) {
+    console.error("[Tab Flow] Exception in controlTabMedia:", error);
+  }
+}
+
+export function toggleMediaFilter(): void {
+  if (state.viewMode !== "active") return;
+  state.mediaFilterActive = !state.mediaFilterActive;
+
+  if (state.domCache?.sectionTitle && !state.history.active && !state.webSearch.active) {
+    state.domCache.sectionTitle.textContent = state.mediaFilterActive
+      ? "Media Tabs"
+      : "Opened Tabs";
+  }
+
+  const searchBox = state.domCache.searchBox;
+  if (searchBox) {
+    searchBox.dispatchEvent(new Event("input", { bubbles: true }));
+    searchBox.focus();
+  }
+  syncMediaToolbar();
+}
+
+export function pauseAllMediaTabs(): void {
+  const targetIds = state.activeTabs
+    .filter((tab) => typeof tab.id === "number" && getEffectivePlaybackState(tab))
+    .map((tab) => tab.id as number);
+
+  if (targetIds.length === 0) return;
+
+  chrome.runtime.sendMessage(
+    { action: "pauseAllMedia", tabIds: targetIds },
+    (response) => {
+      if (chrome.runtime.lastError || !response?.success) return;
+
+      const results = Array.isArray(response.results) ? response.results : [];
+      let needsHostAccess = false;
+      let firstError: string | undefined;
+
+      for (const entry of results) {
+        if (!entry || typeof entry.tabId !== "number") continue;
+        if (typeof entry.playing === "boolean") {
+          updateTrackedTabState(entry.tabId, (tab) => {
+            tab.isPlaying = entry.playing;
+            if (!entry.playing) tab.audible = false;
+            if (typeof entry.hasMedia === "boolean") tab.hasMedia = entry.hasMedia;
+          });
+          syncTabCardMediaState(entry.tabId);
+        }
+        if (entry.success === false) {
+          if (entry.needsHostAccess) needsHostAccess = true;
+          if (entry.error && !firstError) firstError = entry.error;
+        }
+      }
+
+      if (firstError) {
+        showOverlayNotice(firstError, { showSettingsAction: needsHostAccess });
+      }
+      syncMediaToolbar();
+    },
+  );
+}
+
+export function toggleMuteAllMediaTabs(): void {
+  const mediaTabs = state.activeTabs.filter(isTabMediaCandidate);
+  const targetIds = mediaTabs
+    .filter((tab) => typeof tab.id === "number")
+    .map((tab) => tab.id as number);
+
+  if (targetIds.length === 0) return;
+
+  const targetMuted = mediaTabs.some((tab) => !tab.mutedInfo?.muted);
+
+  chrome.runtime.sendMessage(
+    { action: "muteAllMedia", tabIds: targetIds, muted: targetMuted },
+    (response) => {
+      if (chrome.runtime.lastError || !response?.success) return;
+
+      const updated = Array.isArray(response.updated) ? response.updated : [];
+      for (const entry of updated) {
+        if (!entry || typeof entry.tabId !== "number" || !entry.success) continue;
+        updateTrackedTabState(entry.tabId, (tab) => {
+          tab.mutedInfo = {
+            ...(tab.mutedInfo || {}),
+            muted: Boolean(entry.muted),
+          };
+          tab.hasMedia = Boolean(tab.hasMedia || entry.muted);
+          if (typeof entry.audible === "boolean") {
+            tab.audible = entry.audible;
+          }
+        });
+        syncTabCardMediaState(entry.tabId);
+      }
+      syncMediaToolbar();
+    },
+  );
 }
 
 export function setViewMode(mode: "active" | "recent") {
@@ -506,8 +902,14 @@ export function setViewMode(mode: "active" | "recent") {
   // Update section title based on mode
   if (state.domCache?.sectionTitle) {
     state.domCache.sectionTitle.textContent =
-      mode === "recent" ? "Recently Closed" : "Opened Tabs";
+      mode === "recent"
+        ? "Recently Closed"
+        : state.mediaFilterActive
+          ? "Media Tabs"
+          : "Opened Tabs";
   }
+
+  syncMediaToolbar();
 
   // Update tab hint visibility
   if (state.domCache?.tabHint) {

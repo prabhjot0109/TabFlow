@@ -6,6 +6,7 @@
 import { PERF_CONFIG } from "../config";
 import { LRUCache } from "../cache/lru-cache";
 import * as mediaTracker from "../services/media-tracker";
+import * as mediaController from "../services/media-controller";
 import * as screenshot from "../services/screenshot";
 import {
   buildFlowPayload,
@@ -34,6 +35,10 @@ type MessageAction =
   | "duplicateTab"
   | "toggleMute"
   | "togglePlayPause"
+  | "mediaControl"
+  | "pauseAllMedia"
+  | "muteAllMedia"
+  | "openOptionsPage"
   | "refreshTabList"
   | "captureTabScreenshot"
   | "getCacheStats"
@@ -46,7 +51,14 @@ type MessageAction =
 type IncomingMessage =
   | { action: "FlowPopupCycleNext" }
   | { action: "QuickSwitchPopupCycleNext" }
-  | { action: "reportMediaPresence"; hasMedia?: boolean; isPlaying?: boolean }
+  | {
+      action: "reportMediaPresence";
+      hasMedia?: boolean;
+      isPlaying?: boolean;
+      canPrev?: boolean;
+      canNext?: boolean;
+      mediaTitle?: string;
+    }
   | { action: "getRecentlyClosed"; maxResults?: number }
   | { action: "restoreSession"; sessionId?: string }
   | { action: "switchToTab"; tabId?: number }
@@ -54,6 +66,14 @@ type IncomingMessage =
   | { action: "duplicateTab"; tabId?: number }
   | { action: "toggleMute"; tabId?: number }
   | { action: "togglePlayPause"; tabId?: number }
+  | {
+      action: "mediaControl";
+      tabId?: number;
+      command?: mediaController.MediaCommand;
+    }
+  | { action: "pauseAllMedia"; tabIds?: number[] }
+  | { action: "muteAllMedia"; tabIds?: number[]; muted?: boolean }
+  | { action: "openOptionsPage" }
   | { action: "refreshTabList" }
   | { action: "captureTabScreenshot"; tabId?: number; forceQuality?: string }
   | { action: "getCacheStats" }
@@ -69,13 +89,6 @@ type MessageResponse = {
   [key: string]: unknown;
 };
 
-type TogglePlaybackResponse = {
-  success: boolean;
-  hasMedia: boolean;
-  playing: boolean;
-  error?: string;
-};
-
 const MESSAGE_ACTIONS: ReadonlySet<MessageAction> = new Set([
   "FlowPopupCycleNext",
   "QuickSwitchPopupCycleNext",
@@ -87,6 +100,10 @@ const MESSAGE_ACTIONS: ReadonlySet<MessageAction> = new Set([
   "duplicateTab",
   "toggleMute",
   "togglePlayPause",
+  "mediaControl",
+  "pauseAllMedia",
+  "muteAllMedia",
+  "openOptionsPage",
   "refreshTabList",
   "captureTabScreenshot",
   "getCacheStats",
@@ -143,13 +160,29 @@ export async function handleMessage(
 
       case "reportMediaPresence":
         if (sender.tab && sender.tab.id) {
-          mediaTracker.reportMediaState(sender.tab.id, {
-            hasMedia: parsedRequest.hasMedia === true,
-            isPlaying:
-              typeof parsedRequest.isPlaying === "boolean"
-                ? parsedRequest.isPlaying
-                : undefined,
-          });
+          mediaTracker.reportMediaState(
+            sender.tab.id,
+            {
+              hasMedia: parsedRequest.hasMedia === true,
+              isPlaying:
+                typeof parsedRequest.isPlaying === "boolean"
+                  ? parsedRequest.isPlaying
+                  : undefined,
+              canPrev:
+                typeof parsedRequest.canPrev === "boolean"
+                  ? parsedRequest.canPrev
+                  : undefined,
+              canNext:
+                typeof parsedRequest.canNext === "boolean"
+                  ? parsedRequest.canNext
+                  : undefined,
+              mediaTitle:
+                typeof parsedRequest.mediaTitle === "string"
+                  ? parsedRequest.mediaTitle
+                  : undefined,
+            },
+            typeof sender.frameId === "number" ? sender.frameId : 0,
+          );
         }
         sendResponse({ success: true });
         break;
@@ -347,27 +380,113 @@ export async function handleMessage(
           return;
         }
         try {
-          const response = await sendMessageWithRetryResponse<TogglePlaybackResponse>(
+          const response = await mediaController.executeTabMediaCommand(
             parsedRequest.tabId,
-            { action: "toggleTabMediaPlayback" },
+            "togglePlayPause",
           );
-
-          if (!response) {
-            sendResponse({
-              success: false,
-              error:
-                "Cannot control media on this tab. Enable full site access in Tab Flow's options to control tabs you haven't opened the switcher from.",
-            });
-            return;
-          }
-
-          mediaTracker.reportMediaState(parsedRequest.tabId, {
-            hasMedia: response.hasMedia,
-            isPlaying: response.playing,
-          });
-          sendResponse(response);
+          sendResponse(response as unknown as MessageResponse);
         } catch (error: unknown) {
           console.error("[ERROR] Failed to toggle play/pause:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+
+      case "mediaControl": {
+        if (!parsedRequest.tabId || typeof parsedRequest.tabId !== "number") {
+          sendResponse({ success: false, error: "Invalid tab ID" });
+          return;
+        }
+        const command = parsedRequest.command;
+        if (
+          command !== "togglePlayPause" &&
+          command !== "play" &&
+          command !== "pause" &&
+          command !== "next" &&
+          command !== "previous"
+        ) {
+          sendResponse({ success: false, error: "Invalid media command" });
+          return;
+        }
+        try {
+          const response = await mediaController.executeTabMediaCommand(
+            parsedRequest.tabId,
+            command,
+          );
+          sendResponse(response as unknown as MessageResponse);
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to run media command:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "pauseAllMedia": {
+        try {
+          const requestedIds = Array.isArray(parsedRequest.tabIds)
+            ? parsedRequest.tabIds.filter(
+                (id): id is number => typeof id === "number",
+              )
+            : [];
+          const results = await Promise.all(
+            requestedIds.map(async (tabId) => {
+              const res = await mediaController.executeTabMediaCommand(
+                tabId,
+                "pause",
+              );
+              return { tabId, ...res };
+            }),
+          );
+          sendResponse({ success: true, results });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to pause all media:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "muteAllMedia": {
+        try {
+          const requestedIds = Array.isArray(parsedRequest.tabIds)
+            ? parsedRequest.tabIds.filter(
+                (id): id is number => typeof id === "number",
+              )
+            : [];
+          const targetMuted = parsedRequest.muted !== false;
+          const updated = await Promise.all(
+            requestedIds.map(async (tabId) => {
+              try {
+                const updatedTab = await chrome.tabs.update(tabId, {
+                  muted: targetMuted,
+                });
+                return {
+                  tabId,
+                  success: true,
+                  muted: updatedTab?.mutedInfo?.muted ?? targetMuted,
+                  audible: Boolean(updatedTab?.audible),
+                };
+              } catch {
+                return {
+                  tabId,
+                  success: false,
+                  muted: targetMuted,
+                  audible: false,
+                };
+              }
+            }),
+          );
+          sendResponse({ success: true, updated });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to mute/unmute all tabs:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "openOptionsPage":
+        try {
+          await chrome.runtime.openOptionsPage();
+          sendResponse({ success: true });
+        } catch (error: unknown) {
           sendResponse({ success: false, error: getErrorMessage(error) });
         }
         break;

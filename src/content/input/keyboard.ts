@@ -4,6 +4,7 @@ import {
   switchToTab,
   toggleMute,
   togglePlayPause,
+  controlTabMedia,
   restoreSession,
   closeTab,
   duplicateTab,
@@ -63,6 +64,36 @@ export function handleGridClick(e: MouseEvent) {
       return;
     }
 
+    // Handle previous track button
+    if (
+      target.dataset.action === "prev-track" ||
+      target.closest(".tab-prev-btn")
+    ) {
+      e.stopPropagation();
+      const btn = target.closest(".tab-prev-btn") as HTMLElement;
+      const tabId = parseInt(btn.dataset.tabId || "0");
+
+      if (tabId && !Number.isNaN(tabId)) {
+        controlTabMedia(tabId, "previous", btn);
+      }
+      return;
+    }
+
+    // Handle next track button
+    if (
+      target.dataset.action === "next-track" ||
+      target.closest(".tab-next-btn")
+    ) {
+      e.stopPropagation();
+      const btn = target.closest(".tab-next-btn") as HTMLElement;
+      const tabId = parseInt(btn.dataset.tabId || "0");
+
+      if (tabId && !Number.isNaN(tabId)) {
+        controlTabMedia(tabId, "next", btn);
+      }
+      return;
+    }
+
     // Handle tab card click
     const tabCard = target.closest(".tab-card") as HTMLElement;
     if (!tabCard) return;
@@ -96,6 +127,46 @@ export function handleGridClick(e: MouseEvent) {
   } catch (error) {
     console.error("[Tab Flow] Error in handleGridClick:", error);
   }
+}
+
+function getSelectedCardButton(selector: string): HTMLElement | null {
+  const grid = state.domCache.grid;
+  const tab = state.filteredTabs[state.selectedIndex];
+  if (!grid || !tab?.id) return null;
+  const card = grid.querySelector(`.tab-card[data-tab-id="${tab.id}"]`);
+  return (card?.querySelector(selector) as HTMLElement | null) ?? null;
+}
+
+function handleMediaShortcut(e: KeyboardEvent): boolean {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  if (state.viewMode === "recent" || state.history.active || state.webSearch.active) {
+    return false;
+  }
+  const tab = state.filteredTabs[state.selectedIndex];
+  if (!tab?.id || tab.id < 0) return false;
+
+  const key = e.key.toLowerCase();
+  if (key === "p") {
+    e.preventDefault();
+    togglePlayPause(tab.id, getSelectedCardButton(".tab-play-btn"));
+    return true;
+  }
+  if (key === "m") {
+    e.preventDefault();
+    toggleMute(tab.id, getSelectedCardButton(".tab-mute-btn"));
+    return true;
+  }
+  if (e.key === "[" && tab.canPrev) {
+    e.preventDefault();
+    controlTabMedia(tab.id, "previous", getSelectedCardButton(".tab-prev-btn"));
+    return true;
+  }
+  if (e.key === "]" && tab.canNext) {
+    e.preventDefault();
+    controlTabMedia(tab.id, "next", getSelectedCardButton(".tab-next-btn"));
+    return true;
+  }
+  return false;
 }
 
 function isHistoryModeActive() {
@@ -139,7 +210,11 @@ export function handleKeyDown(e: KeyboardEvent) {
   ];
   const isHistoryNavKey = isInHistoryMode && historyNavKeys.includes(e.key);
 
-  // Avoid double-handling when typing in the search box; allow history nav keys through
+  // Avoid double-handling when typing in the search box; allow history nav keys and Alt media shortcuts through
+  if (handleMediaShortcut(e)) {
+    return;
+  }
+
   if (isInSearchBox && !isHistoryNavKey) {
     return;
   }
@@ -368,6 +443,10 @@ export function handleKeyUp() {
 
 export function handleSearchKeydown(e: KeyboardEvent) {
   try {
+    if (handleMediaShortcut(e)) {
+      return;
+    }
+
     // In history mode, let the main handleKeyDown deal with navigation
     const isInHistoryMode = isHistoryModeActive() && state.history.active;
     const historyNavKeys = [

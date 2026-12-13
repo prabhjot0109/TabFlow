@@ -12,6 +12,7 @@ export interface State {
   isQuickSwitchVisible: boolean;
   quickSwitchTabs: Tab[];
   viewMode: "active" | "recent";
+  mediaFilterActive: boolean;
   recentItems: Tab[];
   groups: Group[];
   host: HTMLElement | null;
@@ -26,6 +27,8 @@ export interface State {
     helpText?: HTMLElement | null;
     sectionTitle?: HTMLElement | null;
     tabHint?: HTMLElement | null;
+    mediaBar?: HTMLElement | null;
+    noticeBar?: HTMLElement | null;
   };
   virtualScroll: {
     startIndex: number;
@@ -67,6 +70,7 @@ export const state: State = {
   isQuickSwitchVisible: false,
   quickSwitchTabs: [],
   viewMode: "active",
+  mediaFilterActive: false,
   recentItems: [],
   groups: [],
   host: null,
@@ -82,6 +86,8 @@ export const state: State = {
     searchWrap: null,
     sectionTitle: null,
     tabHint: null,
+    mediaBar: null,
+    noticeBar: null,
   },
 
   // Virtual scrolling - optimized for 100+ tabs

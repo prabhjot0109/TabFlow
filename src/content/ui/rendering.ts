@@ -174,12 +174,24 @@ const SVG_UNMUTE_TEMPLATE = createSVGTemplate([
   { tag: "path", attrs: { d: "M19.07 4.93a10 10 0 0 1 0 14.14" } }
 ]);
 
+const SVG_PREV_TEMPLATE = createSVGTemplate([
+  { tag: "polygon", attrs: { points: "19 20 9 12 19 4 19 20", fill: "currentColor" } },
+  { tag: "line", attrs: { x1: "5", y1: "19", x2: "5", y2: "5" } }
+]);
+
+const SVG_NEXT_TEMPLATE = createSVGTemplate([
+  { tag: "polygon", attrs: { points: "5 4 15 12 5 20 5 4", fill: "currentColor" } },
+  { tag: "line", attrs: { x1: "19", y1: "5", x2: "19", y2: "19" } }
+]);
+
 // Helper to clone SVG template (safer than innerHTML)
 function cloneSVG(template: SVGSVGElement): SVGSVGElement {
   return template.cloneNode(true) as SVGSVGElement;
 }
 
-export function createMediaIcon(type: "play" | "pause" | "mute" | "unmute"): SVGSVGElement {
+export function createMediaIcon(
+  type: "play" | "pause" | "mute" | "unmute" | "prev" | "next"
+): SVGSVGElement {
   switch (type) {
     case "play":
       return cloneSVG(SVG_PLAY_TEMPLATE);
@@ -189,16 +201,20 @@ export function createMediaIcon(type: "play" | "pause" | "mute" | "unmute"): SVG
       return cloneSVG(SVG_MUTE_TEMPLATE);
     case "unmute":
       return cloneSVG(SVG_UNMUTE_TEMPLATE);
+    case "prev":
+      return cloneSVG(SVG_PREV_TEMPLATE);
+    case "next":
+      return cloneSVG(SVG_NEXT_TEMPLATE);
   }
 }
 
 // Create media control button with DOM API (no innerHTML)
-function createMediaButton(
+export function createMediaButton(
   className: string,
   action: string,
   svgTemplate: SVGSVGElement,
   title: string,
-  pressed: boolean
+  pressed?: boolean
 ): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.className = className;
@@ -206,9 +222,19 @@ function createMediaButton(
   btn.title = title;
   btn.type = "button";
   btn.setAttribute("aria-label", title);
-  btn.setAttribute("aria-pressed", String(pressed));
+  if (typeof pressed === "boolean") {
+    btn.setAttribute("aria-pressed", String(pressed));
+  }
   btn.appendChild(cloneSVG(svgTemplate));
   return btn;
+}
+
+export function buildPlayButtonTitle(isPlaying: boolean, mediaTitle?: string): string {
+  const verb = isPlaying ? "Pause" : "Play";
+  if (mediaTitle && mediaTitle.trim()) {
+    return `${verb}: ${mediaTitle.trim()} (Alt+P)`;
+  }
+  return `${verb} tab (Alt+P)`;
 }
 
 // ============================================================================
@@ -524,8 +550,8 @@ export function createTabCard(
     const isPlaying = getEffectivePlaybackState(tab);
     const isAudible = Boolean(tab.audible);
     const isMuted = Boolean(tab.mutedInfo?.muted);
-    const hasMediaElements = Boolean(tab.hasMedia || isPlaying || isMuted);
-    const showMediaControls = hasMediaElements || isAudible || isMuted;
+    const hasMediaElements = Boolean(tab.hasMedia || isPlaying || isMuted || isAudible);
+    const showMediaControls = hasMediaElements;
 
     if (hasMediaElements) classList.add("has-media");
     if (isPlaying) classList.add("is-playing");
@@ -535,30 +561,54 @@ export function createTabCard(
     closeBtn.dataset.tabId = String(tab.id);
 
     if (showMediaControls) {
+      if (tab.canPrev) {
+        const prevBtn = createMediaButton(
+          "tab-prev-btn visible",
+          "prev-track",
+          SVG_PREV_TEMPLATE,
+          "Previous track (Alt+[)"
+        );
+        prevBtn.dataset.tabId = String(tab.id);
+        mediaControls.appendChild(prevBtn);
+      }
+
       // Create play/pause button with cloned SVG (no innerHTML)
+      const playTitle = buildPlayButtonTitle(isPlaying, tab.mediaTitle);
       const playBtn = createMediaButton(
         "tab-play-btn visible",
         "play-pause",
         isPlaying ? SVG_PAUSE_TEMPLATE : SVG_PLAY_TEMPLATE,
-        isPlaying ? "Pause tab" : "Play tab",
+        playTitle,
         isPlaying
       );
       playBtn.dataset.tabId = String(tab.id);
       if (isPlaying) playBtn.classList.add("playing");
       mediaControls.appendChild(playBtn);
 
-      // Create mute button with cloned SVG (no innerHTML)
-      const muteBtn = createMediaButton(
-        "tab-mute-btn visible",
-        "mute",
-        isMuted ? SVG_MUTE_TEMPLATE : SVG_UNMUTE_TEMPLATE,
-        isMuted ? "Unmute tab" : "Mute tab",
-        Boolean(isMuted)
-      );
-      muteBtn.dataset.tabId = String(tab.id);
-      if (isMuted) muteBtn.classList.add("muted");
-      mediaControls.appendChild(muteBtn);
+      if (tab.canNext) {
+        const nextBtn = createMediaButton(
+          "tab-next-btn visible",
+          "next-track",
+          SVG_NEXT_TEMPLATE,
+          "Next track (Alt+])"
+        );
+        nextBtn.dataset.tabId = String(tab.id);
+        mediaControls.appendChild(nextBtn);
+      }
     }
+
+    // Mute works on every tab via chrome.tabs.update: persistent on media tabs,
+    // revealed on card hover for all other tabs.
+    const muteBtn = createMediaButton(
+      showMediaControls ? "tab-mute-btn visible" : "tab-mute-btn",
+      "mute",
+      isMuted ? SVG_MUTE_TEMPLATE : SVG_UNMUTE_TEMPLATE,
+      isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
+      Boolean(isMuted)
+    );
+    muteBtn.dataset.tabId = String(tab.id);
+    if (isMuted) muteBtn.classList.add("muted");
+    mediaControls.appendChild(muteBtn);
   } else {
     // Hide media controls and close button for session/web search items
     mediaControls.style.display = "none";
@@ -977,7 +1027,9 @@ export function withAlpha(color: string, alphaHex: string): string {
   return /^#[0-9a-f]{6}$/i.test(color) ? `${color}${alphaHex}` : color;
 }
 
-function getEffectivePlaybackState(tab: Pick<Tab, "isPlaying" | "audible">): boolean {
+export function getEffectivePlaybackState(
+  tab: Pick<Tab, "isPlaying" | "audible">
+): boolean {
   return Boolean(tab.isPlaying ?? tab.audible);
 }
 

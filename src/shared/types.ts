@@ -15,6 +15,9 @@ export interface Tab {
   audible?: boolean;
   hasMedia?: boolean;
   isPlaying?: boolean;
+  canPrev?: boolean;
+  canNext?: boolean;
+  mediaTitle?: string;
   mutedInfo?: chrome.tabs.MutedInfo;
   groupId?: number;
   isWebSearch?: boolean;
