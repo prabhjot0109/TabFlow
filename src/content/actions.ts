@@ -5,14 +5,31 @@ import {
   buildPlayButtonTitle,
   cleanupTabRendering,
   createCloseIcon,
+  createCommandIcon,
+  createCommandPromptIcon,
+  getFaviconUrl,
   getGroupColor,
+  renderCommandList,
+  renderShortcutsPopoverList,
+  renderShortcutsPopoverShell,
   renderTabsStandard,
   renderTabsVirtual,
   shouldUseVirtualRendering,
+  updateShortcutsSelection,
   createMediaIcon,
   getEffectivePlaybackState,
   withAlpha,
 } from "./ui/rendering";
+import { syncPanelDensity } from "./ui/panel-layout";
+import { handleSearch } from "./input/search";
+import {
+  buildCommands,
+  filterCommands,
+  filterPopoverCommands,
+  type CommandContext,
+  type CommandId,
+  type ResolvedCommand,
+} from "./input/commands";
 import { releaseTabPayloadState } from "./memory";
 import {
   cycleWindowScope,
@@ -28,6 +45,80 @@ export { isTabMediaCandidate };
 
 let noticeTimeout: ReturnType<typeof setTimeout> | null = null;
 let isClosingDuplicates = false;
+let cachedLayoutViewMode: "grid" | "list" = "grid";
+
+try {
+  chrome.storage.local.get(["TabFlowViewMode"], (result) => {
+    if (!chrome.runtime.lastError && result.TabFlowViewMode) {
+      const mode = result.TabFlowViewMode as "grid" | "list";
+      if (mode === "grid" || mode === "list") {
+        cachedLayoutViewMode = mode;
+      }
+    }
+  });
+} catch {
+  // Ignore - use default
+}
+
+try {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    const updated = changes.TabFlowViewMode?.newValue as
+      | "grid"
+      | "list"
+      | undefined;
+    if (updated === "grid" || updated === "list") {
+      cachedLayoutViewMode = updated;
+    }
+  });
+} catch {
+  // Ignore - storage events may be unavailable in some contexts.
+}
+
+export function getCachedLayoutViewMode(): "grid" | "list" {
+  return cachedLayoutViewMode;
+}
+
+export function setLayoutViewMode(mode: "grid" | "list"): void {
+  cachedLayoutViewMode = mode;
+  try {
+    chrome.storage.local.set({ TabFlowViewMode: mode });
+  } catch {
+    // Ignore storage errors
+  }
+
+  const container = state.domCache.container;
+  const grid = state.domCache.grid;
+  if (container) {
+    const gridBtn = container.querySelector('.view-toggle-btn[data-view="grid"]');
+    const listBtn = container.querySelector('.view-toggle-btn[data-view="list"]');
+    gridBtn?.classList.toggle("active", mode === "grid");
+    listBtn?.classList.toggle("active", mode === "list");
+    gridBtn?.setAttribute("aria-pressed", String(mode === "grid"));
+    listBtn?.setAttribute("aria-pressed", String(mode === "list"));
+  }
+
+  if (grid) {
+    grid.classList.toggle("list-view", mode === "list");
+  }
+
+  if (
+    state.isOverlayVisible &&
+    !state.commandMode.active &&
+    !state.history.active &&
+    !state.webSearch.active
+  ) {
+    if (shouldUseVirtualRendering(state.filteredTabs.length)) {
+      renderTabsVirtual(state.filteredTabs);
+    } else {
+      renderTabsStandard(state.filteredTabs);
+    }
+  }
+}
+
+export function toggleLayoutViewMode(): void {
+  setLayoutViewMode(cachedLayoutViewMode === "grid" ? "list" : "grid");
+}
 
 export function getActiveBaseTabs(tabs: Tab[] = state.currentTabs): Tab[] {
   let result = tabs;
@@ -49,6 +140,7 @@ export function getActiveBaseTabs(tabs: Tab[] = state.currentTabs): Tab[] {
 }
 
 export function getActiveSectionTitle(): string {
+  if (state.commandMode.active) return "Commands";
   if (state.viewMode === "recent") return "Recently Closed";
   if (state.history.active) return "Tab History";
   if (state.webSearch.active) return "Web Search";
@@ -134,6 +226,7 @@ export function syncGroupsToolbar(): void {
   if (!groupsBar) return;
 
   if (
+    state.commandMode.active ||
     state.viewMode !== "active" ||
     state.history.active ||
     state.webSearch.active
@@ -216,7 +309,12 @@ export function syncMediaToolbar(): void {
   const mediaBar = state.domCache.mediaBar;
   if (!mediaBar) return;
 
-  if (state.viewMode !== "active" || state.history.active || state.webSearch.active) {
+  if (
+    state.commandMode.active ||
+    state.viewMode !== "active" ||
+    state.history.active ||
+    state.webSearch.active
+  ) {
     mediaBar.classList.add("hidden");
     mediaBar.replaceChildren();
     return;
@@ -275,6 +373,7 @@ export function syncDuplicatesToolbar(): void {
   if (!duplicatesBar) return;
 
   if (
+    state.commandMode.active ||
     state.viewMode !== "active" ||
     state.history.active ||
     state.webSearch.active
@@ -344,12 +443,14 @@ export function syncWindowToolbar(): void {
   const windowBar = state.domCache.windowBar;
   if (!windowBar) return;
 
-  const visible = shouldShowWindowToggle({
-    windows: state.windows,
-    viewMode: state.viewMode,
-    historyActive: state.history.active,
-    webSearchActive: state.webSearch.active,
-  });
+  const visible =
+    !state.commandMode.active &&
+    shouldShowWindowToggle({
+      windows: state.windows,
+      viewMode: state.viewMode,
+      historyActive: state.history.active,
+      webSearchActive: state.webSearch.active,
+    });
 
   if (!visible) {
     windowBar.classList.add("hidden");
@@ -635,6 +736,12 @@ export function closeOverlay() {
     }
 
     hideOverlayNotice();
+    closeShortcutsPopover({ restoreFocus: false });
+    state.commandMode.active = false;
+    state.commandMode.targetTabId = null;
+    state.commandMode.commands = [];
+    state.commandMode.selectedIndex = 0;
+    syncCommandModeChrome(false, null);
     state.mediaFilterActive = false;
     state.duplicatesFilterActive = false;
     state.selectedGroupId = null;
@@ -1536,4 +1643,569 @@ export async function switchToRecent() {
   if (state.domCache.searchBox) state.domCache.searchBox.focus();
 }
 
-// toggleGroupCollapse removed as headers/collapsing are no longer used
+function getSelectedOpenTabFallback(): Tab | null {
+  if (state.viewMode === "active") {
+    const selected = state.filteredTabs[state.selectedIndex];
+    if (
+      selected &&
+      typeof selected.id === "number" &&
+      selected.id >= 0 &&
+      !selected.isWebSearch &&
+      !selected.sessionId
+    ) {
+      return selected;
+    }
+  }
+
+  if (typeof state.activeTabId === "number") {
+    const active = state.allTabs.find((tab) => tab.id === state.activeTabId);
+    if (active) return active;
+  }
+
+  return null;
+}
+
+export function getCommandTargetTab(): Tab | null {
+  if (state.commandMode.active) {
+    if (typeof state.commandMode.targetTabId === "number") {
+      const target =
+        state.activeTabs.find((tab) => tab.id === state.commandMode.targetTabId) ||
+        state.allTabs.find((tab) => tab.id === state.commandMode.targetTabId);
+      if (target) return target;
+    }
+    return null;
+  }
+
+  return getSelectedOpenTabFallback();
+}
+
+export function buildCurrentCommandContext(): CommandContext {
+  return {
+    targetTab: getCommandTargetTab(),
+    activeTabs: state.activeTabs,
+    groups: state.groups,
+    windows: state.windows,
+    windowScope: state.windowScope,
+    activeTabId: state.activeTabId,
+    viewMode: state.viewMode,
+    layoutViewMode: getCachedLayoutViewMode(),
+    mediaFilterActive: state.mediaFilterActive,
+    duplicatesFilterActive: state.duplicatesFilterActive,
+    selectedGroupId: state.selectedGroupId,
+    historyActive: state.history.active,
+    webSearchActive: state.webSearch.active,
+  };
+}
+
+export function getResolvedCommands(): ResolvedCommand[] {
+  return buildCommands(buildCurrentCommandContext());
+}
+
+function buildSearchHintContent(
+  tabHint: HTMLElement,
+  mode: "command" | "search",
+): void {
+  tabHint.textContent = "";
+  const kbd = document.createElement("kbd");
+  if (mode === "command") {
+    kbd.textContent = "Esc";
+    tabHint.appendChild(kbd);
+    tabHint.appendChild(document.createTextNode(" Back to tabs"));
+    tabHint.classList.remove("hidden");
+  } else {
+    kbd.textContent = "Tab";
+    tabHint.appendChild(kbd);
+    tabHint.appendChild(document.createTextNode(" Search Google"));
+  }
+}
+
+export function syncCommandModeChrome(
+  isActive: boolean,
+  targetTab: Tab | null,
+): void {
+  const {
+    searchRow,
+    searchIcon,
+    searchBox,
+    tabHint,
+    commandTargetChip,
+    sectionTitle,
+  } = state.domCache;
+
+  searchRow?.classList.toggle("command-mode", isActive);
+
+  if (searchIcon) {
+    const icon = isActive ? createCommandPromptIcon() : createCommandIcon("grid");
+    icon.setAttribute("width", "22");
+    icon.setAttribute("height", "22");
+    searchIcon.replaceChildren(icon);
+  }
+
+  if (searchBox) {
+    searchBox.placeholder = isActive
+      ? "Type a command or shortcut..."
+      : state.viewMode === "recent"
+        ? "Search recently closed tabs..."
+        : "Search tabs by title or URL...";
+  }
+
+  if (tabHint) {
+    buildSearchHintContent(tabHint, isActive ? "command" : "search");
+  }
+
+  if (sectionTitle) {
+    sectionTitle.textContent = getActiveSectionTitle();
+  }
+
+  if (commandTargetChip) {
+    commandTargetChip.replaceChildren();
+    if (isActive && targetTab && typeof targetTab.id === "number") {
+      const prefix = document.createElement("span");
+      prefix.className = "command-target-prefix";
+      prefix.textContent = "On";
+      commandTargetChip.appendChild(prefix);
+
+      const favUrl = getFaviconUrl(targetTab.url, targetTab.favIconUrl, 16);
+      if (favUrl) {
+        const img = document.createElement("img");
+        img.className = "command-target-favicon";
+        img.src = favUrl;
+        img.alt = "";
+        img.onerror = () => {
+          img.style.display = "none";
+        };
+        commandTargetChip.appendChild(img);
+      }
+
+      const label = document.createElement("span");
+      label.className = "command-target-title";
+      label.textContent = (targetTab.title || targetTab.url || "Tab").trim();
+      commandTargetChip.appendChild(label);
+      commandTargetChip.title = `Selected tab target: ${targetTab.title || targetTab.url || ""}`;
+      commandTargetChip.classList.remove("hidden");
+    } else {
+      commandTargetChip.classList.add("hidden");
+    }
+  }
+}
+
+export function refreshCommandPalette(rawInput?: string): void {
+  const query =
+    typeof rawInput === "string"
+      ? rawInput
+      : state.domCache.searchBox?.value ?? ">";
+  const allCommands = getResolvedCommands();
+  const filtered = filterCommands(allCommands, query);
+  const filterText = query.replace(/^\s*>/, "").trim();
+
+  state.commandMode.commands = filtered;
+  if (state.commandMode.selectedIndex >= filtered.length) {
+    state.commandMode.selectedIndex = 0;
+  }
+
+  syncAllToolbars();
+  syncCommandModeChrome(true, getCommandTargetTab());
+  renderCommandList(filtered, filterText.length > 0);
+}
+
+export function enterCommandMode(prefillQuery = ">"): void {
+  closeShortcutsPopover({ restoreFocus: false });
+
+  if (!state.commandMode.active) {
+    const target = getSelectedOpenTabFallback();
+    state.commandMode.active = true;
+    state.commandMode.targetTabId =
+      typeof target?.id === "number" ? target.id : null;
+    state.commandMode.selectedIndex = 0;
+  }
+
+  const searchBox = state.domCache.searchBox;
+  if (searchBox) {
+    searchBox.value = prefillQuery.startsWith(">")
+      ? prefillQuery
+      : `>${prefillQuery}`;
+    searchBox.focus();
+    const len = searchBox.value.length;
+    searchBox.setSelectionRange(len, len);
+    handleSearch({ target: searchBox } as unknown as Event);
+  } else {
+    refreshCommandPalette(prefillQuery);
+  }
+}
+
+export function exitCommandMode(
+  options: { focusSearch?: boolean; preserveSelection?: boolean } = {},
+): void {
+  if (!state.commandMode.active) return;
+
+  const previousTargetTabId = state.commandMode.targetTabId;
+  state.commandMode.active = false;
+  state.commandMode.targetTabId = null;
+  state.commandMode.commands = [];
+  state.commandMode.selectedIndex = 0;
+  syncCommandModeChrome(false, null);
+
+  const searchBox = state.domCache.searchBox;
+  if (searchBox) {
+    searchBox.value = "";
+    if (options.focusSearch !== false) {
+      searchBox.focus();
+    }
+    handleSearch({ target: searchBox } as unknown as Event);
+  }
+
+  if (options.preserveSelection && typeof previousTargetTabId === "number") {
+    const idx = state.filteredTabs.findIndex(
+      (tab) => tab.id === previousTargetTabId,
+    );
+    if (idx !== -1) {
+      state.selectedIndex = idx;
+      if (shouldUseVirtualRendering(state.filteredTabs.length)) {
+        renderTabsVirtual(state.filteredTabs);
+      } else {
+        renderTabsStandard(state.filteredTabs);
+      }
+    }
+  }
+}
+
+export function refreshShortcutsPopoverList(query = ""): void {
+  const listEl = state.domCache.shortcutsList;
+  if (!listEl) return;
+
+  const filtered = filterPopoverCommands(getResolvedCommands(), query);
+  state.shortcutsCommands = filtered;
+  renderShortcutsPopoverList(listEl, filtered, query.trim().length > 0);
+}
+
+export function stepShortcutsSelection(step: 1 | -1): void {
+  const commands = state.shortcutsCommands;
+  if (commands.length === 0) return;
+
+  const runnableIndices = commands
+    .map((cmd, idx) => (cmd.enabled && !cmd.isReferenceOnly ? idx : -1))
+    .filter((idx) => idx !== -1);
+  if (runnableIndices.length === 0) return;
+
+  const currentPos = runnableIndices.indexOf(state.shortcutsSelectedIndex);
+  const nextPos =
+    currentPos === -1
+      ? step > 0
+        ? 0
+        : runnableIndices.length - 1
+      : (currentPos + step + runnableIndices.length) % runnableIndices.length;
+
+  state.shortcutsSelectedIndex = runnableIndices[nextPos];
+  updateShortcutsSelection(true);
+}
+
+export function executeSelectedShortcut(): void {
+  const cmd = state.shortcutsCommands[state.shortcutsSelectedIndex];
+  if (!cmd || !cmd.enabled || cmd.isReferenceOnly) return;
+  executeCommandById(cmd.id);
+}
+
+export function openShortcutsPopover(): void {
+  const { shortcutsScrim, shortcutsPopover, commandPaletteBtn, container } =
+    state.domCache;
+  if (!shortcutsPopover) return;
+
+  const targetTab = getCommandTargetTab();
+  const { listEl, searchInput } = renderShortcutsPopoverShell(
+    shortcutsPopover,
+    targetTab,
+  );
+  state.domCache.shortcutsList = listEl;
+  state.domCache.shortcutsSearch = searchInput;
+
+  state.shortcutsOpen = true;
+  refreshShortcutsPopoverList("");
+
+  shortcutsScrim?.classList.add("open");
+  shortcutsScrim?.setAttribute("aria-hidden", "false");
+  shortcutsPopover.classList.add("open");
+  shortcutsPopover.setAttribute("aria-hidden", "false");
+  commandPaletteBtn?.classList.add("active");
+  commandPaletteBtn?.setAttribute("aria-expanded", "true");
+
+  if (container) {
+    container.dataset.panelDensity = "standard";
+  }
+
+  searchInput.focus();
+  requestAnimationFrame(() => {
+    if (state.shortcutsOpen) {
+      searchInput.focus();
+    }
+  });
+}
+
+export function closeShortcutsPopover(
+  options: { restoreFocus?: boolean } = {},
+): void {
+  const {
+    shortcutsScrim,
+    shortcutsPopover,
+    shortcutsSearch,
+    commandPaletteBtn,
+    container,
+    grid,
+  } = state.domCache;
+
+  state.shortcutsOpen = false;
+  state.shortcutsCommands = [];
+  state.shortcutsSelectedIndex = 0;
+  if (shortcutsSearch) {
+    shortcutsSearch.value = "";
+  }
+  shortcutsScrim?.classList.remove("open");
+  shortcutsScrim?.setAttribute("aria-hidden", "true");
+  shortcutsPopover?.classList.remove("open");
+  shortcutsPopover?.setAttribute("aria-hidden", "true");
+  commandPaletteBtn?.classList.remove("active");
+  commandPaletteBtn?.setAttribute("aria-expanded", "false");
+
+  if (container && grid && !state.commandMode.active) {
+    syncPanelDensity(container, grid, state.filteredTabs.length);
+  }
+
+  if (options.restoreFocus && state.isOverlayVisible) {
+    state.domCache.searchBox?.focus();
+  }
+}
+
+export function toggleShortcutsPopover(): void {
+  if (state.shortcutsOpen) {
+    closeShortcutsPopover({ restoreFocus: true });
+  } else {
+    openShortcutsPopover();
+  }
+}
+
+export function clearAllFiltersAction(): void {
+  state.selectedGroupId = null;
+  state.mediaFilterActive = false;
+  state.duplicatesFilterActive = false;
+  state.windowScope = "all";
+  state.history.active = false;
+  state.webSearch.active = false;
+  state.activeTabs = getScopedTabs(state.allTabs, "all");
+  state.currentTabs = state.activeTabs;
+  if (state.viewMode !== "active") {
+    switchToActive();
+    return;
+  }
+  refreshActiveTabFiltering();
+}
+
+export function executeCommandById(commandId: CommandId): void {
+  const resolved = getResolvedCommands().find((cmd) => cmd.id === commandId);
+  if (!resolved || !resolved.enabled || resolved.isReferenceOnly) {
+    return;
+  }
+
+  const targetTab = getCommandTargetTab();
+  const wasInCommandMode = state.commandMode.active;
+
+  if (state.shortcutsOpen && commandId !== "open-shortcuts") {
+    closeShortcutsPopover({ restoreFocus: false });
+  }
+
+  const leaveCommandMode = (preserveSelection = true) => {
+    if (wasInCommandMode) {
+      exitCommandMode({ focusSearch: true, preserveSelection });
+    }
+  };
+
+  if (commandId.startsWith("filter-group:")) {
+    const groupId = Number.parseInt(commandId.slice("filter-group:".length), 10);
+    if (!Number.isNaN(groupId)) {
+      leaveCommandMode(false);
+      toggleGroupFilter(groupId);
+    }
+    return;
+  }
+
+  switch (commandId) {
+    case "switch-tab":
+      if (targetTab?.id) {
+        switchToTab(targetTab.id);
+      }
+      break;
+
+    case "duplicate-tab":
+      if (targetTab?.id) {
+        leaveCommandMode(true);
+        duplicateTab(targetTab.id);
+      }
+      break;
+
+    case "create-group":
+      if (targetTab?.id) {
+        createGroup(targetTab.id);
+      }
+      break;
+
+    case "close-tab":
+      if (targetTab?.id) {
+        leaveCommandMode(false);
+        closeTab(targetTab.id);
+      }
+      break;
+
+    case "media-play-pause":
+      if (targetTab?.id) {
+        leaveCommandMode(true);
+        const cardBtn = state.domCache.grid?.querySelector(
+          `.tab-card[data-tab-id="${targetTab.id}"] .tab-play-btn`,
+        ) as HTMLElement | null;
+        togglePlayPause(targetTab.id, cardBtn);
+      }
+      break;
+
+    case "media-mute-toggle":
+      if (targetTab?.id) {
+        leaveCommandMode(true);
+        const cardBtn = state.domCache.grid?.querySelector(
+          `.tab-card[data-tab-id="${targetTab.id}"] .tab-mute-btn`,
+        ) as HTMLElement | null;
+        toggleMute(targetTab.id, cardBtn);
+      }
+      break;
+
+    case "media-prev-track":
+      if (targetTab?.id && targetTab.canPrev) {
+        leaveCommandMode(true);
+        const cardBtn = state.domCache.grid?.querySelector(
+          `.tab-card[data-tab-id="${targetTab.id}"] .tab-prev-btn`,
+        ) as HTMLElement | null;
+        controlTabMedia(targetTab.id, "previous", cardBtn);
+      }
+      break;
+
+    case "media-next-track":
+      if (targetTab?.id && targetTab.canNext) {
+        leaveCommandMode(true);
+        const cardBtn = state.domCache.grid?.querySelector(
+          `.tab-card[data-tab-id="${targetTab.id}"] .tab-next-btn`,
+        ) as HTMLElement | null;
+        controlTabMedia(targetTab.id, "next", cardBtn);
+      }
+      break;
+
+    case "pause-all-media":
+      leaveCommandMode(true);
+      pauseAllMediaTabs();
+      break;
+
+    case "mute-all-media":
+      leaveCommandMode(true);
+      toggleMuteAllMediaTabs();
+      break;
+
+    case "toggle-view-mode":
+      leaveCommandMode(true);
+      toggleLayoutViewMode();
+      break;
+
+    case "toggle-recent":
+      if (wasInCommandMode) {
+        state.commandMode.active = false;
+        state.commandMode.targetTabId = null;
+        state.commandMode.commands = [];
+        state.commandMode.selectedIndex = 0;
+        syncCommandModeChrome(false, null);
+        if (state.domCache.searchBox) {
+          state.domCache.searchBox.value = "";
+        }
+      }
+      if (state.viewMode === "recent") {
+        switchToActive();
+      } else {
+        switchToRecent();
+      }
+      break;
+
+    case "open-history":
+      if (wasInCommandMode) {
+        state.commandMode.active = false;
+        state.commandMode.targetTabId = null;
+        state.commandMode.commands = [];
+        state.commandMode.selectedIndex = 0;
+        syncCommandModeChrome(false, null);
+      }
+      if (state.viewMode !== "active") {
+        state.viewMode = "active";
+        state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+        state.currentTabs = state.activeTabs;
+      }
+      if (state.domCache.searchBox) {
+        state.domCache.searchBox.value = ";";
+        state.domCache.searchBox.focus();
+        state.domCache.searchBox.setSelectionRange(1, 1);
+        handleSearch({ target: state.domCache.searchBox } as unknown as Event);
+      }
+      break;
+
+    case "open-web-search":
+      if (wasInCommandMode) {
+        state.commandMode.active = false;
+        state.commandMode.targetTabId = null;
+        state.commandMode.commands = [];
+        state.commandMode.selectedIndex = 0;
+        syncCommandModeChrome(false, null);
+      }
+      state.webSearch.active = true;
+      if (state.domCache.searchBox) {
+        state.domCache.searchBox.value = "";
+        state.domCache.searchBox.focus();
+        handleSearch({ target: state.domCache.searchBox } as unknown as Event);
+      }
+      break;
+
+    case "cycle-window-scope":
+      leaveCommandMode(false);
+      cycleWindowScopeAction();
+      break;
+
+    case "toggle-media-filter":
+      leaveCommandMode(false);
+      toggleMediaFilter();
+      break;
+
+    case "toggle-duplicates-filter":
+      leaveCommandMode(false);
+      toggleDuplicatesFilter();
+      break;
+
+    case "close-duplicates":
+      leaveCommandMode(true);
+      closeDuplicateTabs();
+      break;
+
+    case "clear-filters":
+      leaveCommandMode(false);
+      clearAllFiltersAction();
+      break;
+
+    case "open-command-mode":
+      enterCommandMode(">");
+      break;
+
+    case "open-shortcuts":
+      if (wasInCommandMode) {
+        exitCommandMode({ focusSearch: true, preserveSelection: true });
+      }
+      toggleShortcutsPopover();
+      break;
+
+    case "open-settings":
+      chrome.runtime.sendMessage({ action: "openOptionsPage" }, () => {
+        if (chrome.runtime.lastError) {
+          // Ignore
+        }
+      });
+      closeOverlay();
+      break;
+  }
+}

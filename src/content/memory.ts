@@ -21,6 +21,15 @@ type ReleasableTabPayloadState = {
   webSearch: {
     active: boolean;
   };
+  shortcutsOpen?: boolean;
+  shortcutsCommands?: unknown[];
+  shortcutsSelectedIndex?: number;
+  commandMode?: {
+    active: boolean;
+    targetTabId: number | null;
+    commands: unknown[];
+    selectedIndex: number;
+  };
 };
 
 export function releaseTabPayloadState(state: ReleasableTabPayloadState): void {
@@ -44,4 +53,14 @@ export function releaseTabPayloadState(state: ReleasableTabPayloadState): void {
   state.history.index = 0;
 
   state.webSearch.active = false;
+
+  if ("shortcutsOpen" in state) state.shortcutsOpen = false;
+  if ("shortcutsCommands" in state) state.shortcutsCommands = [];
+  if ("shortcutsSelectedIndex" in state) state.shortcutsSelectedIndex = 0;
+  if ("commandMode" in state && state.commandMode) {
+    state.commandMode.active = false;
+    state.commandMode.targetTabId = null;
+    state.commandMode.commands = [];
+    state.commandMode.selectedIndex = 0;
+  }
 }

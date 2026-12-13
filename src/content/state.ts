@@ -1,5 +1,6 @@
 // Import shared types for local use and re-export (single source of truth)
 import type { Tab, Group, WindowInfo } from "../shared/types";
+import type { ResolvedCommand } from "./input/commands";
 import type { WindowScope } from "./input/tab-filter";
 export type { Tab, Group, WindowInfo } from "../shared/types";
 export type { WindowScope } from "./input/tab-filter";
@@ -33,13 +34,21 @@ export interface State {
     searchBox: HTMLInputElement | null;
     container: HTMLElement | null;
     searchWrap: HTMLElement | null;
+    searchRow?: HTMLElement | null;
+    searchIcon?: HTMLElement | null;
     sectionTitle?: HTMLElement | null;
     tabHint?: HTMLElement | null;
     groupsBar?: HTMLElement | null;
+    commandTargetChip?: HTMLElement | null;
     windowBar?: HTMLElement | null;
     mediaBar?: HTMLElement | null;
     duplicatesBar?: HTMLElement | null;
     noticeBar?: HTMLElement | null;
+    commandPaletteBtn?: HTMLButtonElement | null;
+    shortcutsScrim?: HTMLElement | null;
+    shortcutsPopover?: HTMLElement | null;
+    shortcutsList?: HTMLElement | null;
+    shortcutsSearch?: HTMLInputElement | null;
   };
   virtualScroll: {
     startIndex: number;
@@ -68,6 +77,15 @@ export interface State {
   };
   webSearch: {
     active: boolean;
+  };
+  shortcutsOpen: boolean;
+  shortcutsCommands: ResolvedCommand[];
+  shortcutsSelectedIndex: number;
+  commandMode: {
+    active: boolean;
+    targetTabId: number | null;
+    commands: ResolvedCommand[];
+    selectedIndex: number;
   };
 }
 
@@ -102,13 +120,21 @@ export const state: State = {
     searchBox: null,
     container: null,
     searchWrap: null,
+    searchRow: null,
+    searchIcon: null,
     sectionTitle: null,
     tabHint: null,
     groupsBar: null,
+    commandTargetChip: null,
     windowBar: null,
     mediaBar: null,
     duplicatesBar: null,
     noticeBar: null,
+    commandPaletteBtn: null,
+    shortcutsScrim: null,
+    shortcutsPopover: null,
+    shortcutsList: null,
+    shortcutsSearch: null,
   },
 
   // Virtual scrolling - optimized for 100+ tabs
@@ -143,5 +169,16 @@ export const state: State = {
   // Web search mode (entered via Tab)
   webSearch: {
     active: false,
+  },
+
+  // Shortcut cheat-sheet popover (?) and command palette mode (>)
+  shortcutsOpen: false,
+  shortcutsCommands: [],
+  shortcutsSelectedIndex: 0,
+  commandMode: {
+    active: false,
+    targetTabId: null,
+    commands: [],
+    selectedIndex: 0,
   },
 };

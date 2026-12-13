@@ -126,10 +126,18 @@ function getTabRecencyRank(
   tab: Tab,
   originalIndex: number,
   activeTabId?: number | null,
-): { lastAccessed: number; isActiveTab: number; indexOrder: number } {
+): {
+  isActiveTab: number;
+  isWindowActive: number;
+  isPinned: number;
+  lastAccessed: number;
+  indexOrder: number;
+} {
   return {
-    lastAccessed: typeof tab.lastAccessed === "number" ? tab.lastAccessed : -1,
     isActiveTab: typeof activeTabId === "number" && tab.id === activeTabId ? 1 : 0,
+    isWindowActive: tab.active ? 1 : 0,
+    isPinned: tab.pinned ? 1 : 0,
+    lastAccessed: typeof tab.lastAccessed === "number" ? tab.lastAccessed : -1,
     // Lower index in a sortTabsByRecent array means more recent.
     indexOrder: -originalIndex,
   };
@@ -143,11 +151,18 @@ function compareTabsByKeepPriority(
   const rankA = getTabRecencyRank(a.tab, a.originalIndex, activeTabId);
   const rankB = getTabRecencyRank(b.tab, b.originalIndex, activeTabId);
 
-  if (rankA.lastAccessed !== rankB.lastAccessed) {
-    return rankB.lastAccessed - rankA.lastAccessed;
-  }
+  // Never close the tab the user is currently using if another copy can be closed.
   if (rankA.isActiveTab !== rankB.isActiveTab) {
     return rankB.isActiveTab - rankA.isActiveTab;
+  }
+  if (rankA.isWindowActive !== rankB.isWindowActive) {
+    return rankB.isWindowActive - rankA.isWindowActive;
+  }
+  if (rankA.isPinned !== rankB.isPinned) {
+    return rankB.isPinned - rankA.isPinned;
+  }
+  if (rankA.lastAccessed !== rankB.lastAccessed) {
+    return rankB.lastAccessed - rankA.lastAccessed;
   }
   return rankB.indexOrder - rankA.indexOrder;
 }

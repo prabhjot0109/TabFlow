@@ -55,6 +55,32 @@ test("findDuplicateTabs prefers activeTabId and earlier recency order on tied la
   assert.deepEqual(summaryWithoutActive.duplicateTabIds.sort((a, b) => a - b), [22, 23]);
 });
 
+test("findDuplicateTabs always preserves the active/current tab even if another duplicate has a newer lastAccessed", () => {
+  const tabs = [
+    { id: 31, title: "Active Current", url: "https://app.example.com", lastAccessed: 1000, active: true },
+    { id: 32, title: "Unused Newer Copy", url: "https://app.example.com", lastAccessed: 9000, active: false },
+    { id: 33, title: "Oldest Copy", url: "https://app.example.com", lastAccessed: 500, active: false },
+  ];
+
+  // Even though tab 32 has a newer lastAccessed, activeTabId 31 is preserved.
+  const summaryById = findDuplicateTabs(tabs, 31);
+  assert.deepEqual(summaryById.duplicateTabIds.sort((a, b) => a - b), [32, 33]);
+
+  // Even if activeTabId is omitted, tab.active=true is preserved over newer inactive copies.
+  const summaryByFlag = findDuplicateTabs(tabs, null);
+  assert.deepEqual(summaryByFlag.duplicateTabIds.sort((a, b) => a - b), [32, 33]);
+});
+
+test("findDuplicateTabs prefers pinned duplicates over newer unpinned copies when none are active", () => {
+  const tabs = [
+    { id: 41, title: "Pinned", url: "https://mail.example.com", lastAccessed: 1000, pinned: true },
+    { id: 42, title: "Unpinned Newer", url: "https://mail.example.com", lastAccessed: 5000, pinned: false },
+  ];
+
+  const summary = findDuplicateTabs(tabs, null);
+  assert.deepEqual(summary.duplicateTabIds, [42]);
+});
+
 test("findDuplicateTabs uses exact URL matching and aggregates multiple duplicate groups", () => {
   const tabs = [
     { id: 1, url: "https://www.google.com/search?q=tab+flow", lastAccessed: 500 },

@@ -8,9 +8,9 @@ import {
   installQuickSwitchAltTracking,
   noteQuickSwitchInvocationStarting,
 } from "./ui/overlay";
-import { selectNext } from "./input/keyboard";
+import { selectCommandNext, selectNext } from "./input/keyboard";
 import { enforceSingleSelection } from "./ui/rendering";
-import { closeOverlay } from "./actions";
+import { closeOverlay, closeShortcutsPopover } from "./actions";
 import { installMediaObserver } from "./media-observer";
 
 // ============================================================================
@@ -36,6 +36,16 @@ const handleExtensionMessage = (
   if (request.action === "showTabFlow") {
     // If overlay already visible, treat repeated Alt+W as cycle-next
     if (state.isOverlayVisible) {
+      if (state.shortcutsOpen) {
+        closeShortcutsPopover({ restoreFocus: true });
+        sendResponse({ success: true, advanced: false });
+        return true;
+      }
+      if (state.commandMode.active) {
+        selectCommandNext();
+        sendResponse({ success: true, advanced: true });
+        return true;
+      }
       selectNext();
       // Ensure only one selection is highlighted
       enforceSingleSelection(true);

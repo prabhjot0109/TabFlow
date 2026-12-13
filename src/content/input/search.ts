@@ -1,8 +1,12 @@
 import { state } from "../state";
 import {
+  closeShortcutsPopover,
   getActiveSectionTitle,
+  getCommandTargetTab,
+  refreshCommandPalette,
   switchToActive,
   switchToRecent,
+  syncCommandModeChrome,
   syncDuplicatesToolbar,
   syncGroupsToolbar,
   syncMediaToolbar,
@@ -224,6 +228,32 @@ export function handleSearch(e: Event) {
         : state.domCache?.searchBox?.value ?? "";
     const query = String(rawVal).trim();
 
+    // Command Mode: starts with >
+    if (query.startsWith(">")) {
+      if (state.shortcutsOpen) {
+        closeShortcutsPopover({ restoreFocus: false });
+      }
+      if (!state.commandMode.active) {
+        const target = getCommandTargetTab();
+        state.commandMode.active = true;
+        state.commandMode.targetTabId =
+          typeof target?.id === "number" ? target.id : null;
+        state.commandMode.selectedIndex = 0;
+      }
+      state.webSearch.active = false;
+      state.history.active = false;
+      refreshCommandPalette(rawVal);
+      return;
+    }
+
+    if (state.commandMode.active) {
+      state.commandMode.active = false;
+      state.commandMode.targetTabId = null;
+      state.commandMode.commands = [];
+      state.commandMode.selectedIndex = 0;
+      syncCommandModeChrome(false, null);
+    }
+
     // Update tab hint visibility - show only when search is empty in active mode
     if (state.domCache?.tabHint) {
       const shouldHideHint =
@@ -358,7 +388,17 @@ export function handleSearch(e: Event) {
     syncMediaToolbar();
     syncDuplicatesToolbar();
 
-    state.selectedIndex = 0;
+    if (
+      !query &&
+      state.viewMode === "active" &&
+      state.duplicatesFilterActive &&
+      state.filteredTabs.length > 1 &&
+      state.filteredTabs[0]?.id === state.activeTabId
+    ) {
+      state.selectedIndex = 1;
+    } else {
+      state.selectedIndex = 0;
+    }
     resetGridScroll();
 
     if (shouldUseVirtualRendering(state.filteredTabs.length)) {

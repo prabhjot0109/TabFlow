@@ -1,6 +1,12 @@
 import { state } from "../state";
 import {
   closeOverlay,
+  closeShortcutsPopover,
+  executeCommandById,
+  executeSelectedShortcut,
+  exitCommandMode,
+  openShortcutsPopover,
+  stepShortcutsSelection,
   switchToTab,
   toggleMute,
   togglePlayPause,
@@ -13,8 +19,10 @@ import {
   createGroup,
   cycleWindowScopeAction,
 } from "../actions";
+import type { CommandId } from "./commands";
 import {
   countGridColumns,
+  updateCommandSelection,
   updateSelection,
   updateHistorySelection,
   activateSelectedHistoryItem,
@@ -95,6 +103,20 @@ export function handleGridClick(e: MouseEvent) {
       return;
     }
 
+    // Handle command item click in > Command Mode
+    const commandBtn = target.closest(".command-item") as HTMLElement | null;
+    if (commandBtn) {
+      e.stopPropagation();
+      if (commandBtn.getAttribute("aria-disabled") === "true") {
+        return;
+      }
+      const commandId = commandBtn.dataset.commandId as CommandId | undefined;
+      if (commandId) {
+        executeCommandById(commandId);
+      }
+      return;
+    }
+
     // Handle tab card click
     const tabCard = target.closest(".tab-card") as HTMLElement;
     if (!tabCard) return;
@@ -140,13 +162,23 @@ function getSelectedCardButton(selector: string): HTMLElement | null {
 
 function handleMediaShortcut(e: KeyboardEvent): boolean {
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
-  if (state.viewMode === "recent" || state.history.active || state.webSearch.active) {
+  if (
+    state.commandMode.active ||
+    state.viewMode === "recent" ||
+    state.history.active ||
+    state.webSearch.active
+  ) {
     return false;
   }
   const tab = state.filteredTabs[state.selectedIndex];
   if (!tab?.id || tab.id < 0) return false;
 
   const key = e.key.toLowerCase();
+  if (key === "g") {
+    e.preventDefault();
+    createGroup(tab.id);
+    return true;
+  }
   if (key === "p") {
     e.preventDefault();
     togglePlayPause(tab.id, getSelectedCardButton(".tab-play-btn"));
@@ -167,6 +199,75 @@ function handleMediaShortcut(e: KeyboardEvent): boolean {
     controlTabMedia(tab.id, "next", getSelectedCardButton(".tab-next-btn"));
     return true;
   }
+  return false;
+}
+
+export function selectCommandNext(): void {
+  const count = state.commandMode.commands.length;
+  if (count === 0) return;
+  state.commandMode.selectedIndex =
+    (state.commandMode.selectedIndex + 1) % count;
+  updateCommandSelection(true);
+}
+
+export function selectCommandPrev(): void {
+  const count = state.commandMode.commands.length;
+  if (count === 0) return;
+  state.commandMode.selectedIndex =
+    (state.commandMode.selectedIndex - 1 + count) % count;
+  updateCommandSelection(true);
+}
+
+function executeSelectedCommand(): void {
+  const cmd = state.commandMode.commands[state.commandMode.selectedIndex];
+  if (!cmd || !cmd.enabled) return;
+  executeCommandById(cmd.id);
+}
+
+function handleShortcutsPopoverKeydown(e: KeyboardEvent): boolean {
+  if (!state.shortcutsOpen) return false;
+
+  if (e.key === "?" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    const popoverQuery = state.domCache.shortcutsSearch?.value || "";
+    if (popoverQuery.length === 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeShortcutsPopover({ restoreFocus: true });
+      return true;
+    }
+    return false;
+  }
+
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    e.stopPropagation();
+    stepShortcutsSelection(1);
+    return true;
+  }
+
+  if (e.key === "ArrowUp") {
+    e.preventDefault();
+    e.stopPropagation();
+    stepShortcutsSelection(-1);
+    return true;
+  }
+
+  if (e.key === "Enter") {
+    const closeBtn = state.domCache.shortcutsPopover?.querySelector(
+      ".shortcuts-close-btn",
+    );
+    if (state.shadowRoot?.activeElement === closeBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeShortcutsPopover({ restoreFocus: true });
+      return true;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    executeSelectedShortcut();
+    return true;
+  }
+
   return false;
 }
 
@@ -223,7 +324,7 @@ function isHistoryModeActive() {
 export function handleKeyDown(e: KeyboardEvent) {
   if (!state.isOverlayVisible) return;
 
-  // Escape closes the extension overlay.
+  // Escape pops the active sub-surface (? shortcuts or > command mode) before closing Tab Flow.
   // Note: Browsers may still exit fullscreen on Escape.
   if (e.key === "Escape") {
     e.preventDefault();
@@ -231,7 +332,29 @@ export function handleKeyDown(e: KeyboardEvent) {
     if (typeof (e as any).stopImmediatePropagation === "function") {
       (e as any).stopImmediatePropagation();
     }
+    if (state.shortcutsOpen) {
+      closeShortcutsPopover({ restoreFocus: true });
+      return;
+    }
+    if (state.commandMode.active) {
+      exitCommandMode({ focusSearch: true, preserveSelection: true });
+      return;
+    }
     closeOverlay();
+    return;
+  }
+
+  if (handleShortcutsPopoverKeydown(e)) {
+    return;
+  }
+
+  // While the shortcuts popover is open, allow Alt shortcuts (and close),
+  // and let typing flow into the popover's own search box while blocking
+  // background tab grid shortcuts underneath.
+  if (state.shortcutsOpen) {
+    if (handleMediaShortcut(e)) {
+      closeShortcutsPopover({ restoreFocus: true });
+    }
     return;
   }
 
@@ -259,6 +382,47 @@ export function handleKeyDown(e: KeyboardEvent) {
 
   if (isInSearchBox && !isHistoryNavKey) {
     return;
+  }
+
+  // '?' toggles the shortcuts cheat-sheet even when focus is outside searchBox
+  if (
+    e.key === "?" &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !state.commandMode.active &&
+    (state.domCache.searchBox?.value.length || 0) === 0
+  ) {
+    e.preventDefault();
+    if (state.shortcutsOpen) {
+      closeShortcutsPopover({ restoreFocus: true });
+    } else {
+      openShortcutsPopover();
+    }
+    return;
+  }
+
+  // Command mode keyboard navigation when focus is outside searchBox
+  if (state.commandMode.active) {
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        selectCommandNext();
+        return;
+      case "ArrowUp":
+        e.preventDefault();
+        selectCommandPrev();
+        return;
+      case "Tab":
+        e.preventDefault();
+        if (e.shiftKey) selectCommandPrev();
+        else selectCommandNext();
+        return;
+      case "Enter":
+        e.preventDefault();
+        executeSelectedCommand();
+        return;
+    }
   }
 
   // Throttle to ~60fps for repeated nav keys
@@ -454,7 +618,58 @@ export function handleKeyUp() {
 
 export function handleSearchKeydown(e: KeyboardEvent) {
   try {
+    if (handleShortcutsPopoverKeydown(e)) {
+      return;
+    }
+
     if (handleMediaShortcut(e)) {
+      return;
+    }
+
+    // '?' opens the shortcuts cheat-sheet when search input is empty
+    if (
+      e.key === "?" &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      !state.commandMode.active &&
+      ((e.target as HTMLInputElement).value || "").length === 0
+    ) {
+      e.preventDefault();
+      openShortcutsPopover();
+      return;
+    }
+
+    // In Command Mode (>), handle command list navigation & exit on Backspace
+    if (state.commandMode.active) {
+      const val = (e.target as HTMLInputElement).value || "";
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        selectCommandNext();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        selectCommandPrev();
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        if (e.shiftKey) selectCommandPrev();
+        else selectCommandNext();
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        executeSelectedCommand();
+        return;
+      }
+      if (e.key === "Backspace" && val.trim() === ">") {
+        e.preventDefault();
+        exitCommandMode({ focusSearch: true, preserveSelection: true });
+        return;
+      }
+      // Allow normal text editing keys (Delete, `.`, `` ` ``) in command query
       return;
     }
 

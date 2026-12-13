@@ -94,6 +94,13 @@ export function isEventFromOurExtension(e: Event) {
   );
 }
 
+function getPreferredFocusInput(): HTMLInputElement | null {
+  if (state.shortcutsOpen && state.domCache?.shortcutsSearch) {
+    return state.domCache.shortcutsSearch;
+  }
+  return state.domCache?.searchBox ?? null;
+}
+
 export function handleGlobalFocus(e: FocusEvent) {
   if (!state.isOverlayVisible) return;
 
@@ -108,9 +115,7 @@ export function handleGlobalFocus(e: FocusEvent) {
       e.target.blur();
     }
 
-    if (state.domCache?.searchBox) {
-      state.domCache.searchBox.focus();
-    }
+    getPreferredFocusInput()?.focus();
   }
 }
 
@@ -124,11 +129,12 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
     e.stopImmediatePropagation();
     e.preventDefault();
 
-    // Force focus back to our search box
-    if (state.domCache?.searchBox) {
-      state.domCache.searchBox.focus();
+    // Force focus back to our active input
+    const input = getPreferredFocusInput();
+    if (input) {
+      input.focus();
 
-      // For printable characters, manually add them to the search box
+      // For printable characters, manually add them to the active input
       if (
         e.key &&
         e.key.length === 1 &&
@@ -136,14 +142,13 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
         !e.altKey &&
         !e.metaKey
       ) {
-        const searchBox = state.domCache.searchBox;
-        const start = searchBox.selectionStart || 0;
-        const end = searchBox.selectionEnd || 0;
-        const value = searchBox.value;
-        searchBox.value = value.slice(0, start) + e.key + value.slice(end);
-        searchBox.setSelectionRange(start + 1, start + 1);
+        const start = input.selectionStart || 0;
+        const end = input.selectionEnd || 0;
+        const value = input.value;
+        input.value = value.slice(0, start) + e.key + value.slice(end);
+        input.setSelectionRange(start + 1, start + 1);
         // Trigger input event so search updates
-        searchBox.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("input", { bubbles: true }));
       }
     }
     return;
@@ -159,23 +164,23 @@ export function handleGlobalInput(e: Event) {
     e.stopImmediatePropagation();
     e.preventDefault();
 
-    // For beforeinput events, we may need to insert the data into our search box
+    // For beforeinput events, we may need to insert the data into our active input
+    const input = getPreferredFocusInput();
     if (
       e instanceof InputEvent &&
       e.type === "beforeinput" &&
       typeof e.data === "string" &&
-      state.domCache?.searchBox
+      input
     ) {
-      const searchBox = state.domCache.searchBox;
-      searchBox.focus();
-      const start = searchBox.selectionStart || 0;
-      const end = searchBox.selectionEnd || 0;
-      const value = searchBox.value;
-      searchBox.value = value.slice(0, start) + e.data + value.slice(end);
-      searchBox.setSelectionRange(start + e.data.length, start + e.data.length);
-      searchBox.dispatchEvent(new Event("input", { bubbles: true }));
-    } else if (state.domCache?.searchBox) {
-      state.domCache.searchBox.focus();
+      input.focus();
+      const start = input.selectionStart || 0;
+      const end = input.selectionEnd || 0;
+      const value = input.value;
+      input.value = value.slice(0, start) + e.data + value.slice(end);
+      input.setSelectionRange(start + e.data.length, start + e.data.length);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (input) {
+      input.focus();
     }
   }
 }
@@ -205,9 +210,7 @@ export function handleGlobalFocusIn(e: FocusEvent) {
       e.target.blur();
     }
 
-    if (state.domCache?.searchBox) {
-      state.domCache.searchBox.focus();
-    }
+    getPreferredFocusInput()?.focus();
   }
 }
 

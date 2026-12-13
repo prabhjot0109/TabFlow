@@ -34,11 +34,15 @@ function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
   // Close once focus moves to another tab/window.
   window.addEventListener("blur", cleanupAndClose);
 
-  // Escape should close popup window as well as overlay.
+  // Escape should close popup window when no sub-palette is open.
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Escape") {
+      if (
+        event.key === "Escape" &&
+        !state.shortcutsOpen &&
+        !state.commandMode.active
+      ) {
         cleanupAndClose();
       }
     },

@@ -3,10 +3,17 @@ import { SHADOW_CSS, SHADOW_HOST_ID } from "./styles";
 import {
   closeDuplicateTabs,
   closeOverlay,
+  closeShortcutsPopover,
+  enterCommandMode,
+  executeCommandById,
+  getCachedLayoutViewMode,
   hideOverlayNotice,
   pauseAllMediaTabs,
+  refreshShortcutsPopoverList,
+  setLayoutViewMode,
   setViewMode,
   setWindowScope,
+  syncCommandModeChrome,
   syncDuplicatesToolbar,
   syncGroupsToolbar,
   syncMediaToolbar,
@@ -15,7 +22,9 @@ import {
   toggleGroupFilter,
   toggleMediaFilter,
   toggleMuteAllMediaTabs,
+  toggleShortcutsPopover,
 } from "../actions";
+import type { CommandId } from "../input/commands";
 import { getScopedTabs } from "../input/tab-filter";
 import {
   applyPanelStyleContract,
@@ -186,55 +195,6 @@ function hideOverlayFromTopLayer(overlay: HTMLElement | null): void {
     overlay.close();
   } else {
     overlay.removeAttribute("open");
-  }
-}
-
-// ============================================================================
-// GLOBAL VIEW MODE (persisted via chrome.storage.local, applies across all sites)
-// ============================================================================
-let cachedViewMode: "grid" | "list" = "grid";
-
-// Load view mode from chrome.storage once on script initialization
-try {
-  chrome.storage.local.get(["TabFlowViewMode"], (result) => {
-    if (!chrome.runtime.lastError && result.TabFlowViewMode) {
-      const mode = result.TabFlowViewMode as "grid" | "list";
-      if (mode === "grid" || mode === "list") {
-        cachedViewMode = mode;
-      }
-    }
-  });
-} catch {
-  // Ignore - use default
-}
-
-try {
-  chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local") return;
-    const updated = changes.TabFlowViewMode?.newValue as
-      | "grid"
-      | "list"
-      | undefined;
-    if (updated === "grid" || updated === "list") {
-      cachedViewMode = updated;
-    }
-  });
-} catch {
-  // Ignore - storage events may be unavailable in some contexts.
-}
-
-/** Get the current globally cached view mode (synchronous) */
-function getCachedViewMode(): "grid" | "list" {
-  return cachedViewMode;
-}
-
-/** Set the global view mode and persist to chrome.storage */
-function setGlobalViewMode(mode: "grid" | "list") {
-  cachedViewMode = mode;
-  try {
-    chrome.storage.local.set({ TabFlowViewMode: mode });
-  } catch {
-    // Ignore storage errors
   }
 }
 
@@ -458,12 +418,16 @@ export function createOverlay() {
   groupsBar.setAttribute("role", "group");
   groupsBar.setAttribute("aria-label", "Filter by tab group");
 
+  const commandTargetChip = document.createElement("div");
+  commandTargetChip.className = "command-target-chip hidden";
+
   sectionHeader.appendChild(sectionTitle);
   sectionHeader.appendChild(groupsBar);
+  sectionHeader.appendChild(commandTargetChip);
   container.appendChild(sectionHeader);
 
   // Use globally cached view mode (loaded from chrome.storage at extension init)
-  const currentView = getCachedViewMode();
+  const currentView = getCachedLayoutViewMode();
 
   // Grid container with virtual scrolling support
   const grid = document.createElement("div");
@@ -534,13 +498,14 @@ export function createOverlay() {
   viewToggle.appendChild(gridViewBtn);
   viewToggle.appendChild(listViewBtn);
 
-  // TODO: Implement VS Code-style command palette / shortcuts modal triggered by '?' key and this button
   const commandPaletteBtn = document.createElement("button");
   commandPaletteBtn.type = "button";
   commandPaletteBtn.className = "footer-help-btn";
   commandPaletteBtn.dataset.action = "open-command-palette";
-  commandPaletteBtn.title = "Shortcuts & Commands (?) — Command palette coming soon";
+  commandPaletteBtn.title = "Shortcuts (?) or Command Palette (>)";
   commandPaletteBtn.setAttribute("aria-label", "Shortcuts and commands");
+  commandPaletteBtn.setAttribute("aria-expanded", "false");
+  commandPaletteBtn.setAttribute("aria-controls", "tab-flow-shortcuts-popover");
   commandPaletteBtn.appendChild(createKbd("?"));
   const helpLabel = document.createElement("span");
   helpLabel.textContent = "Shortcuts";
@@ -553,11 +518,32 @@ export function createOverlay() {
   footerBar.appendChild(footerRight);
   container.appendChild(footerBar);
 
+  // Lightweight shortcut cheat-sheet popover (? key or footer button)
+  const shortcutsScrim = document.createElement("div");
+  shortcutsScrim.className = "shortcuts-scrim";
+  shortcutsScrim.setAttribute("aria-hidden", "true");
+
+  const shortcutsPopover = document.createElement("div");
+  shortcutsPopover.id = "tab-flow-shortcuts-popover";
+  shortcutsPopover.className = "shortcuts-popover";
+  shortcutsPopover.setAttribute("role", "dialog");
+  shortcutsPopover.setAttribute("aria-labelledby", "tab-flow-shortcuts-title");
+  shortcutsPopover.setAttribute("aria-hidden", "true");
+
+  container.appendChild(shortcutsScrim);
+  container.appendChild(shortcutsPopover);
+
   container.setAttribute("aria-labelledby", sectionTitle.id);
   container.setAttribute("aria-describedby", footerBar.id);
 
-  const focusStart = createFocusGuard(() => searchBox.focus());
-  const focusEnd = createFocusGuard(() => searchBox.focus());
+  const focusActiveInput = () => {
+    const target = state.shortcutsOpen
+      ? (state.domCache.shortcutsSearch ?? searchBox)
+      : searchBox;
+    target.focus();
+  };
+  const focusStart = createFocusGuard(focusActiveInput);
+  const focusEnd = createFocusGuard(focusActiveInput);
   container.prepend(focusStart);
   container.appendChild(focusEnd);
 
@@ -667,22 +653,60 @@ export function createOverlay() {
     const view = btn.dataset.view as "grid" | "list";
     if (!view) return;
 
-    // Update button states
-    gridViewBtn.classList.toggle("active", view === "grid");
-    listViewBtn.classList.toggle("active", view === "list");
-    gridViewBtn.setAttribute("aria-pressed", String(view === "grid"));
-    listViewBtn.setAttribute("aria-pressed", String(view === "list"));
+    setLayoutViewMode(view);
+  });
 
-    // Update grid class
-    grid.classList.toggle("list-view", view === "list");
+  // Footer "? Shortcuts" button & popover interactions
+  commandPaletteBtn.addEventListener("click", () => {
+    toggleShortcutsPopover();
+  });
 
-    // Persist preference globally via chrome.storage (applies across all sites)
-    setGlobalViewMode(view);
+  shortcutsScrim.addEventListener("click", () => {
+    closeShortcutsPopover({ restoreFocus: true });
+  });
 
-    if (shouldUseVirtualRendering(state.filteredTabs.length)) {
-      renderTabsVirtual(state.filteredTabs);
-    } else {
-      renderTabsStandard(state.filteredTabs);
+  shortcutsPopover.addEventListener("input", (e) => {
+    const target = e.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.classList.contains("shortcuts-search")
+    ) {
+      refreshShortcutsPopoverList(target.value);
+    }
+  });
+
+  shortcutsPopover.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    const actionBtn = target.closest("[data-action]") as HTMLElement | null;
+    if (actionBtn) {
+      const action = actionBtn.dataset.action;
+      if (action === "close-shortcuts") {
+        closeShortcutsPopover({ restoreFocus: true });
+        return;
+      }
+      if (action === "enter-command-mode") {
+        enterCommandMode(">");
+        return;
+      }
+    }
+
+    const commandBtn = target.closest(
+      "button[data-command-id]",
+    ) as HTMLButtonElement | null;
+    if (!commandBtn) {
+      if (target !== state.domCache.shortcutsSearch) {
+        state.domCache.shortcutsSearch?.focus();
+      }
+      return;
+    }
+    if (commandBtn.getAttribute("aria-disabled") === "true") {
+      state.domCache.shortcutsSearch?.focus();
+      return;
+    }
+
+    const commandId = commandBtn.dataset.commandId as CommandId | undefined;
+    if (commandId) {
+      executeCommandById(commandId);
     }
   });
 
@@ -693,13 +717,21 @@ export function createOverlay() {
     searchBox,
     container,
     searchWrap,
+    searchRow,
+    searchIcon,
     sectionTitle,
     tabHint,
     groupsBar,
+    commandTargetChip,
     windowBar,
     mediaBar,
     duplicatesBar,
     noticeBar,
+    commandPaletteBtn,
+    shortcutsScrim,
+    shortcutsPopover,
+    shortcutsList: null,
+    shortcutsSearch: null,
   };
 
   shadowRoot.appendChild(overlay);
@@ -750,8 +782,15 @@ export function showTabFlow(
   state.duplicatesFilterActive = false;
   state.selectedGroupId = null;
   state.windowScope = "all";
+  state.shortcutsOpen = false;
+  state.commandMode.active = false;
+  state.commandMode.targetTabId = null;
+  state.commandMode.commands = [];
+  state.commandMode.selectedIndex = 0;
 
   createOverlay();
+  closeShortcutsPopover({ restoreFocus: false });
+  syncCommandModeChrome(false, null);
   hideOverlayNotice();
 
   if (!state.overlay) {

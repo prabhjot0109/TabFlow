@@ -28,6 +28,15 @@ test("releaseTabPayloadState clears tab arrays that can retain screenshots", () 
     webSearch: {
       active: true,
     },
+    shortcutsOpen: true,
+    shortcutsCommands: [{ id: "create-group" }],
+    shortcutsSelectedIndex: 3,
+    commandMode: {
+      active: true,
+      targetTabId: 1,
+      commands: [{ id: "duplicate-tab" }],
+      selectedIndex: 2,
+    },
   };
 
   releaseTabPayloadState(state);
@@ -50,4 +59,11 @@ test("releaseTabPayloadState clears tab arrays that can retain screenshots", () 
   assert.equal(state.history.column, "back");
   assert.equal(state.history.index, 0);
   assert.equal(state.webSearch.active, false);
+  assert.equal(state.shortcutsOpen, false);
+  assert.deepEqual(state.shortcutsCommands, []);
+  assert.equal(state.shortcutsSelectedIndex, 0);
+  assert.equal(state.commandMode.active, false);
+  assert.equal(state.commandMode.targetTabId, null);
+  assert.deepEqual(state.commandMode.commands, []);
+  assert.equal(state.commandMode.selectedIndex, 0);
 });

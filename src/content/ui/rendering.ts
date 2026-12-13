@@ -1,5 +1,9 @@
 import { state, Tab } from "../state";
 import { closeOverlay } from "../actions";
+import {
+  type CommandIconName,
+  type ResolvedCommand,
+} from "../input/commands";
 import { isCrossWindowTab, isTabMediaCandidate } from "../input/tab-filter";
 import { syncPanelDensity } from "./panel-layout";
 
@@ -190,6 +194,143 @@ const SVG_CLOSE_TEMPLATE = createSVGTemplate([
   { tag: "line", attrs: { x1: "6", y1: "6", x2: "18", y2: "18" } }
 ]);
 
+const SVG_ARROW_RIGHT_TEMPLATE = createSVGTemplate([
+  { tag: "line", attrs: { x1: "5", y1: "12", x2: "19", y2: "12" } },
+  { tag: "polyline", attrs: { points: "12 5 19 12 12 19" } },
+]);
+
+const SVG_COPY_TEMPLATE = createSVGTemplate([
+  { tag: "rect", attrs: { x: "9", y: "9", width: "13", height: "13", rx: "2", ry: "2" } },
+  { tag: "path", attrs: { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" } },
+]);
+
+const SVG_FOLDER_PLUS_TEMPLATE = createSVGTemplate([
+  { tag: "path", attrs: { d: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" } },
+  { tag: "line", attrs: { x1: "12", y1: "11", x2: "12", y2: "17" } },
+  { tag: "line", attrs: { x1: "9", y1: "14", x2: "15", y2: "14" } },
+]);
+
+const SVG_PAUSE_ALL_TEMPLATE = createSVGTemplate([
+  { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
+  { tag: "line", attrs: { x1: "10", y1: "15", x2: "10", y2: "9" } },
+  { tag: "line", attrs: { x1: "14", y1: "15", x2: "14", y2: "9" } },
+]);
+
+const SVG_GRID_TEMPLATE = createSVGTemplate([
+  { tag: "rect", attrs: { x: "3", y: "3", width: "7", height: "7", rx: "1.5" } },
+  { tag: "rect", attrs: { x: "14", y: "3", width: "7", height: "7", rx: "1.5" } },
+  { tag: "rect", attrs: { x: "3", y: "14", width: "7", height: "7", rx: "1.5" } },
+  { tag: "rect", attrs: { x: "14", y: "14", width: "7", height: "7", rx: "1.5" } },
+]);
+
+const SVG_LIST_TEMPLATE = createSVGTemplate([
+  { tag: "line", attrs: { x1: "8", y1: "6", x2: "21", y2: "6" } },
+  { tag: "line", attrs: { x1: "8", y1: "12", x2: "21", y2: "12" } },
+  { tag: "line", attrs: { x1: "8", y1: "18", x2: "21", y2: "18" } },
+  { tag: "line", attrs: { x1: "3", y1: "6", x2: "3.01", y2: "6" } },
+  { tag: "line", attrs: { x1: "3", y1: "12", x2: "3.01", y2: "12" } },
+  { tag: "line", attrs: { x1: "3", y1: "18", x2: "3.01", y2: "18" } },
+]);
+
+const SVG_HISTORY_TEMPLATE = createSVGTemplate([
+  { tag: "path", attrs: { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" } },
+  { tag: "path", attrs: { d: "M3 3v5h5" } },
+  { tag: "path", attrs: { d: "M12 7v5l4 2" } },
+]);
+
+const SVG_CLOCK_TEMPLATE = createSVGTemplate([
+  { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
+  { tag: "polyline", attrs: { points: "12 6 12 12 16 14" } },
+]);
+
+const SVG_SEARCH_TEMPLATE = createSVGTemplate([
+  { tag: "circle", attrs: { cx: "11", cy: "11", r: "8" } },
+  { tag: "line", attrs: { x1: "21", y1: "21", x2: "16.65", y2: "16.65" } },
+]);
+
+const SVG_WINDOW_TEMPLATE = createSVGTemplate([
+  { tag: "rect", attrs: { x: "3", y: "4", width: "18", height: "16", rx: "2" } },
+  { tag: "line", attrs: { x1: "3", y1: "9", x2: "21", y2: "9" } },
+]);
+
+const SVG_FILTER_TEMPLATE = createSVGTemplate([
+  { tag: "polygon", attrs: { points: "22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" } },
+]);
+
+const SVG_LAYERS_TEMPLATE = createSVGTemplate([
+  { tag: "polygon", attrs: { points: "12 2 2 7 12 12 22 7 12 2" } },
+  { tag: "polyline", attrs: { points: "2 17 12 22 22 17" } },
+  { tag: "polyline", attrs: { points: "2 12 12 17 22 12" } },
+]);
+
+const SVG_SPARKLES_TEMPLATE = createSVGTemplate([
+  { tag: "path", attrs: { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" } },
+]);
+
+const SVG_KEYBOARD_TEMPLATE = createSVGTemplate([
+  { tag: "rect", attrs: { x: "2", y: "5", width: "20", height: "14", rx: "2" } },
+  { tag: "line", attrs: { x1: "6", y1: "10", x2: "6.01", y2: "10" } },
+  { tag: "line", attrs: { x1: "10", y1: "10", x2: "10.01", y2: "10" } },
+  { tag: "line", attrs: { x1: "14", y1: "10", x2: "14.01", y2: "10" } },
+  { tag: "line", attrs: { x1: "18", y1: "10", x2: "18.01", y2: "10" } },
+  { tag: "line", attrs: { x1: "7", y1: "14", x2: "17", y2: "14" } },
+]);
+
+const SVG_TERMINAL_TEMPLATE = createSVGTemplate([
+  { tag: "polyline", attrs: { points: "7 6 14 12 7 18" } },
+  { tag: "line", attrs: { x1: "14", y1: "18", x2: "20", y2: "18" } },
+]);
+
+const SVG_SETTINGS_TEMPLATE = createSVGTemplate([
+  { tag: "circle", attrs: { cx: "12", cy: "12", r: "3" } },
+  {
+    tag: "path",
+    attrs: {
+      d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
+    },
+  },
+]);
+
+const COMMAND_ICON_MAP: Record<CommandIconName, SVGSVGElement> = {
+  "arrow-right": SVG_ARROW_RIGHT_TEMPLATE,
+  copy: SVG_COPY_TEMPLATE,
+  "folder-plus": SVG_FOLDER_PLUS_TEMPLATE,
+  close: SVG_CLOSE_TEMPLATE,
+  play: SVG_PLAY_TEMPLATE,
+  pause: SVG_PAUSE_TEMPLATE,
+  mute: SVG_MUTE_TEMPLATE,
+  unmute: SVG_UNMUTE_TEMPLATE,
+  prev: SVG_PREV_TEMPLATE,
+  next: SVG_NEXT_TEMPLATE,
+  "pause-all": SVG_PAUSE_ALL_TEMPLATE,
+  grid: SVG_GRID_TEMPLATE,
+  list: SVG_LIST_TEMPLATE,
+  history: SVG_HISTORY_TEMPLATE,
+  clock: SVG_CLOCK_TEMPLATE,
+  search: SVG_SEARCH_TEMPLATE,
+  window: SVG_WINDOW_TEMPLATE,
+  filter: SVG_FILTER_TEMPLATE,
+  layers: SVG_LAYERS_TEMPLATE,
+  sparkles: SVG_SPARKLES_TEMPLATE,
+  keyboard: SVG_KEYBOARD_TEMPLATE,
+  terminal: SVG_TERMINAL_TEMPLATE,
+  settings: SVG_SETTINGS_TEMPLATE,
+  group: SVG_LAYERS_TEMPLATE,
+};
+
+export function createCommandIcon(name: CommandIconName): SVGSVGElement {
+  return cloneSVG(COMMAND_ICON_MAP[name] ?? SVG_TERMINAL_TEMPLATE);
+}
+
+export function createCommandPromptIcon(): SVGSVGElement {
+  const svg = createSVGTemplate([
+    { tag: "polyline", attrs: { points: "9 6 16 12 9 18" } },
+  ]);
+  svg.setAttribute("width", "22");
+  svg.setAttribute("height", "22");
+  return svg;
+}
+
 // Helper to clone SVG template (safer than innerHTML)
 function cloneSVG(template: SVGSVGElement): SVGSVGElement {
   return template.cloneNode(true) as SVGSVGElement;
@@ -247,6 +388,19 @@ export function buildPlayButtonTitle(isPlaying: boolean, mediaTitle?: string): s
   return `${verb} tab (Alt+P)`;
 }
 
+function syncOverlayDensity(
+  container: HTMLElement | null | undefined,
+  grid: HTMLElement | null,
+  itemCount: number,
+): void {
+  if (!container) return;
+  if (state.shortcutsOpen) {
+    container.dataset.panelDensity = "standard";
+    return;
+  }
+  syncPanelDensity(container, grid, itemCount);
+}
+
 // ============================================================================
 // RENDERING - STANDARD (< 50 tabs)
 // ============================================================================
@@ -263,7 +417,7 @@ export function renderTabsStandard(tabs: Tab[]) {
   detachVirtualScroll(grid);
   lastVirtualTabsRef = null;
   grid.innerHTML = "";
-  grid.classList.remove("virtual-list");
+  grid.classList.remove("virtual-list", "command-mode");
   grid.style.minHeight = "";
 
   // ARIA accessibility: set listbox role for screen readers
@@ -275,7 +429,7 @@ export function renderTabsStandard(tabs: Tab[]) {
     emptyMsg.className = "tab-flow-empty";
     emptyMsg.textContent = "No tabs found";
     grid.appendChild(emptyMsg);
-    syncPanelDensity(container, grid, 0);
+    syncOverlayDensity(container, grid, 0);
     applyGridFLIP(grid, captured);
     return;
   }
@@ -291,7 +445,7 @@ export function renderTabsStandard(tabs: Tab[]) {
 
   // Single DOM update
   grid.appendChild(fragment);
-  syncPanelDensity(container, grid, tabs.length);
+  syncOverlayDensity(container, grid, tabs.length);
   // After rendering, ensure only one card is selected in DOM
   enforceSingleSelection(false);
 
@@ -314,6 +468,7 @@ export function renderTabsVirtual(tabs: Tab[]) {
   const container = state.domCache.container;
   if (!grid) return;
 
+  grid.classList.remove("command-mode");
   grid.classList.add("virtual-list");
   attachVirtualScroll(grid);
 
@@ -329,7 +484,7 @@ export function renderTabsVirtual(tabs: Tab[]) {
     emptyMsg.className = "tab-flow-empty";
     emptyMsg.textContent = "No tabs found";
     grid.appendChild(emptyMsg);
-    syncPanelDensity(container, grid, 0);
+    syncOverlayDensity(container, grid, 0);
     return;
   }
 
@@ -388,7 +543,7 @@ export function renderTabsVirtual(tabs: Tab[]) {
   }
 
   grid.appendChild(fragment);
-  syncPanelDensity(container, grid, tabs.length);
+  syncOverlayDensity(container, grid, tabs.length);
 
   // Setup intersection observer for lazy loading
   setupIntersectionObserver();
@@ -801,7 +956,7 @@ export function cleanupTabRendering() {
   if (!grid) return;
 
   grid.textContent = "";
-  grid.classList.remove("virtual-list", "search-mode", "recent-mode");
+  grid.classList.remove("virtual-list", "search-mode", "recent-mode", "command-mode");
   grid.style.minHeight = "";
   grid.removeAttribute("aria-activedescendant");
   state.domCache.searchBox?.removeAttribute("aria-activedescendant");
@@ -1361,5 +1516,414 @@ function applyGridFLIP(
       });
     });
   }
+}
+
+function createShortcutKeycaps(keys: string[], className: string): HTMLElement {
+  const wrap = document.createElement("span");
+  wrap.className = className;
+  keys.forEach((key) => {
+    const kbd = document.createElement("kbd");
+    kbd.textContent = key;
+    wrap.appendChild(kbd);
+  });
+  return wrap;
+}
+
+export function updateCommandSelection(scrollIntoView = true): void {
+  const grid = state.domCache.grid;
+  if (!grid || !state.commandMode.active) return;
+
+  const items = Array.from(grid.querySelectorAll(".command-item")) as HTMLElement[];
+  items.forEach((el) => {
+    el.classList.remove("selected");
+    el.setAttribute("aria-selected", "false");
+  });
+
+  if (items.length === 0) {
+    state.domCache.searchBox?.removeAttribute("aria-activedescendant");
+    return;
+  }
+
+  const clampedIdx = Math.max(
+    0,
+    Math.min(state.commandMode.selectedIndex, items.length - 1),
+  );
+  state.commandMode.selectedIndex = clampedIdx;
+  const target = items[clampedIdx];
+  if (!target) return;
+
+  target.classList.add("selected");
+  target.setAttribute("aria-selected", "true");
+  if (!target.id) {
+    target.id = `tab-flow-command-${clampedIdx}`;
+  }
+  (state.domCache.searchBox ?? grid).setAttribute(
+    "aria-activedescendant",
+    target.id,
+  );
+
+  if (scrollIntoView) {
+    requestAnimationFrame(() => {
+      target.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest",
+      });
+    });
+  }
+}
+
+export function renderCommandList(
+  commands: ResolvedCommand[],
+  hasFilterQuery: boolean,
+): void {
+  const grid = state.domCache.grid;
+  const panelContainer = state.domCache.container;
+  if (!grid) return;
+
+  detachVirtualScroll(grid);
+  lastVirtualTabsRef = null;
+  grid.textContent = "";
+  grid.style.minHeight = "";
+  grid.classList.remove("virtual-list", "recent-mode", "search-mode");
+  grid.classList.add("command-mode");
+  grid.setAttribute("role", "listbox");
+  grid.setAttribute("aria-label", "Commands");
+
+  // Keep panel at standard height while in command mode so typing filters
+  // never causes the window to jump between compact and standard sizes.
+  syncPanelDensity(panelContainer, grid, Math.max(commands.length, 6));
+
+  if (commands.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "tab-flow-empty command-empty";
+
+    const title = document.createElement("div");
+    title.className = "command-empty-title";
+    title.textContent = "No matching commands";
+
+    const hint = document.createElement("div");
+    hint.className = "command-empty-hint";
+    hint.textContent = "Try searching by action or shortcut, or press Esc to return to tabs";
+
+    empty.appendChild(title);
+    empty.appendChild(hint);
+    grid.appendChild(empty);
+    state.commandMode.selectedIndex = 0;
+    state.domCache.searchBox?.removeAttribute("aria-activedescendant");
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  let lastCategory: string | null = null;
+
+  commands.forEach((cmd, index) => {
+    if (!hasFilterQuery && cmd.category !== lastCategory) {
+      lastCategory = cmd.category;
+      const groupHeader = document.createElement("div");
+      groupHeader.className = "command-group-label";
+      groupHeader.setAttribute("role", "presentation");
+      groupHeader.textContent = cmd.categoryLabel;
+      fragment.appendChild(groupHeader);
+    }
+
+    const row = document.createElement("button");
+    row.type = "button";
+    row.id = `tab-flow-command-${index}`;
+    row.className = "command-item";
+    if (!cmd.enabled) row.classList.add("disabled");
+    if (cmd.active) row.classList.add("is-active");
+    if (cmd.danger) row.classList.add("is-danger");
+    row.dataset.commandId = cmd.id;
+    row.dataset.commandIndex = String(index);
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", "false");
+    row.tabIndex = -1;
+    if (!cmd.enabled) {
+      row.setAttribute("aria-disabled", "true");
+    }
+
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "command-item-icon";
+    iconWrap.setAttribute("aria-hidden", "true");
+    if (cmd.groupColor) {
+      const dot = document.createElement("span");
+      dot.className = "command-group-dot";
+      dot.style.background = cmd.groupColor;
+      iconWrap.appendChild(dot);
+    } else {
+      iconWrap.appendChild(createCommandIcon(cmd.icon));
+    }
+
+    const textWrap = document.createElement("span");
+    textWrap.className = "command-item-text";
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "command-item-title";
+    titleEl.textContent = cmd.title;
+    textWrap.appendChild(titleEl);
+
+    const secondaryText = !cmd.enabled && cmd.disabledReason
+      ? cmd.disabledReason
+      : cmd.subtitle;
+    if (secondaryText) {
+      const subEl = document.createElement("span");
+      subEl.className = "command-item-subtitle";
+      subEl.textContent = secondaryText;
+      textWrap.appendChild(subEl);
+    }
+
+    row.appendChild(iconWrap);
+    row.appendChild(textWrap);
+
+    const meta = document.createElement("span");
+    meta.className = "command-item-meta";
+
+    if (cmd.badge) {
+      const badgeEl = document.createElement("span");
+      badgeEl.className = "command-item-badge";
+      badgeEl.textContent = cmd.badge;
+      meta.appendChild(badgeEl);
+    }
+
+    if (cmd.shortcut && cmd.shortcut.length > 0) {
+      meta.appendChild(createShortcutKeycaps(cmd.shortcut, "shortcut-keys"));
+    }
+
+    if (meta.childElementCount > 0) {
+      row.appendChild(meta);
+    }
+
+    fragment.appendChild(row);
+  });
+
+  grid.appendChild(fragment);
+  grid.scrollTop = 0;
+  updateCommandSelection(false);
+}
+
+export function renderShortcutsPopoverShell(
+  popoverEl: HTMLElement,
+  targetTab: Tab | null,
+): { listEl: HTMLElement; searchInput: HTMLInputElement } {
+  popoverEl.textContent = "";
+
+  const header = document.createElement("div");
+  header.className = "shortcuts-header";
+
+  const titleGroup = document.createElement("div");
+  titleGroup.className = "shortcuts-title-group";
+
+  if (targetTab && typeof targetTab.id === "number" && targetTab.id >= 0) {
+    const favUrl = getFaviconUrl(targetTab.url, targetTab.favIconUrl, 16);
+    if (favUrl) {
+      const fav = document.createElement("img");
+      fav.className = "shortcuts-target-favicon";
+      fav.src = favUrl;
+      fav.alt = "";
+      fav.onerror = () => {
+        fav.style.display = "none";
+      };
+      titleGroup.appendChild(fav);
+    }
+  }
+
+  const title = document.createElement("h2");
+  title.className = "shortcuts-title";
+  title.id = "tab-flow-shortcuts-title";
+  title.textContent =
+    targetTab && typeof targetTab.id === "number" && targetTab.id >= 0
+      ? (targetTab.title || targetTab.url || "Selected Tab").trim()
+      : "Shortcuts & Actions";
+
+  titleGroup.appendChild(title);
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "shortcuts-close-btn";
+  closeBtn.dataset.action = "close-shortcuts";
+  closeBtn.title = "Close (Esc)";
+  closeBtn.setAttribute("aria-label", "Close shortcuts");
+  closeBtn.appendChild(createCloseIcon());
+
+  header.appendChild(titleGroup);
+  header.appendChild(closeBtn);
+  popoverEl.appendChild(header);
+
+  const listEl = document.createElement("div");
+  listEl.id = "tab-flow-shortcuts-list";
+  listEl.className = "shortcuts-list-scroll";
+  listEl.setAttribute("role", "listbox");
+  listEl.setAttribute("aria-label", "Shortcuts and actions");
+  popoverEl.appendChild(listEl);
+
+  const searchBar = document.createElement("div");
+  searchBar.className = "shortcuts-search-bar";
+
+  const searchInput = document.createElement("input");
+  searchInput.type = "text";
+  searchInput.className = "shortcuts-search";
+  searchInput.placeholder = "Search for actions...";
+  searchInput.autocomplete = "off";
+  searchInput.setAttribute("aria-label", "Search shortcuts and actions");
+  searchInput.setAttribute("aria-controls", listEl.id);
+
+  searchBar.appendChild(searchInput);
+  popoverEl.appendChild(searchBar);
+
+  return { listEl, searchInput };
+}
+
+export function updateShortcutsSelection(scrollIntoView = true): void {
+  const listEl = state.domCache.shortcutsList;
+  const searchInput = state.domCache.shortcutsSearch;
+  if (!listEl || !state.shortcutsOpen) return;
+
+  const rows = Array.from(
+    listEl.querySelectorAll(".shortcut-row[data-shortcut-index]"),
+  ) as HTMLElement[];
+  rows.forEach((el) => {
+    el.classList.remove("selected");
+    el.setAttribute("aria-selected", "false");
+  });
+
+  if (state.shortcutsSelectedIndex < 0 || rows.length === 0) {
+    searchInput?.removeAttribute("aria-activedescendant");
+    return;
+  }
+
+  const target = listEl.querySelector(
+    `.shortcut-row[data-shortcut-index="${state.shortcutsSelectedIndex}"]`,
+  ) as HTMLElement | null;
+  if (!target) {
+    searchInput?.removeAttribute("aria-activedescendant");
+    return;
+  }
+
+  target.classList.add("selected");
+  target.setAttribute("aria-selected", "true");
+  if (!target.id) {
+    target.id = `tab-flow-shortcut-item-${state.shortcutsSelectedIndex}`;
+  }
+  searchInput?.setAttribute("aria-activedescendant", target.id);
+
+  if (scrollIntoView) {
+    requestAnimationFrame(() => {
+      target.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest",
+      });
+    });
+  }
+}
+
+export function renderShortcutsPopoverList(
+  listEl: HTMLElement,
+  commands: ResolvedCommand[],
+  hasQuery: boolean,
+): void {
+  listEl.textContent = "";
+
+  if (commands.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "shortcuts-empty";
+    empty.textContent = "No matching shortcuts or actions";
+    listEl.appendChild(empty);
+    state.shortcutsSelectedIndex = -1;
+    updateShortcutsSelection(false);
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  let lastCategory: string | null = null;
+
+  commands.forEach((item, index) => {
+    if (!hasQuery && lastCategory !== null && item.category !== lastCategory) {
+      const divider = document.createElement("div");
+      divider.className = "shortcuts-divider";
+      divider.setAttribute("role", "separator");
+      fragment.appendChild(divider);
+    }
+    lastCategory = item.category;
+
+    const isInteractive = !item.isReferenceOnly;
+    const row = document.createElement(isInteractive ? "button" : "div");
+    row.id = `tab-flow-shortcut-item-${index}`;
+    row.classList.add("shortcut-row");
+
+    if (row instanceof HTMLButtonElement) {
+      row.type = "button";
+      row.tabIndex = -1;
+      row.dataset.commandId = item.id;
+      row.dataset.shortcutIndex = String(index);
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", "false");
+      if (!item.enabled) {
+        row.classList.add("disabled");
+        row.setAttribute("aria-disabled", "true");
+        if (item.disabledReason) {
+          row.title = item.disabledReason;
+        }
+      }
+    } else {
+      row.classList.add("reference-only");
+    }
+
+    if (item.danger && item.enabled) row.classList.add("is-danger");
+
+    const left = document.createElement("span");
+    left.className = "shortcut-row-label";
+
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "shortcut-row-icon";
+    iconWrap.setAttribute("aria-hidden", "true");
+    if (item.groupColor) {
+      const dot = document.createElement("span");
+      dot.className = "command-group-dot";
+      dot.style.background = item.groupColor;
+      iconWrap.appendChild(dot);
+    } else {
+      iconWrap.appendChild(createCommandIcon(item.icon));
+    }
+
+    const labelText = document.createElement("span");
+    labelText.className = "shortcut-row-title";
+    labelText.textContent = item.title;
+
+    left.appendChild(iconWrap);
+    left.appendChild(labelText);
+    row.appendChild(left);
+
+    const right = document.createElement("span");
+    right.className = "shortcut-row-meta";
+
+    if (item.badge) {
+      const badge = document.createElement("span");
+      badge.className = "shortcut-row-badge";
+      badge.textContent = item.badge;
+      right.appendChild(badge);
+    }
+
+    if (item.shortcut && item.shortcut.length > 0) {
+      right.appendChild(createShortcutKeycaps(item.shortcut, "shortcut-keys"));
+    }
+
+    if (right.childElementCount > 0) {
+      row.appendChild(right);
+    }
+
+    fragment.appendChild(row);
+  });
+
+  listEl.appendChild(fragment);
+  listEl.scrollTop = 0;
+
+  // Select the first runnable action automatically
+  const firstRunnable = commands.findIndex(
+    (cmd) => cmd.enabled && !cmd.isReferenceOnly,
+  );
+  state.shortcutsSelectedIndex = firstRunnable;
+  updateShortcutsSelection(false);
 }
 
