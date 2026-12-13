@@ -28,6 +28,15 @@ test("releaseTabPayloadState clears tab arrays that can retain screenshots", () 
     webSearch: {
       active: true,
     },
+    launcherSearch: {
+      active: true,
+      mode: "prefix",
+      query: "docs",
+      enabled: true,
+      loading: true,
+      requestSeq: 3,
+      results: [{ title: "Docs", url: "https://example.com", source: "bookmark" }],
+    },
     shortcutsOpen: true,
     shortcutsCommands: [{ id: "create-group" }],
     shortcutsSelectedIndex: 3,
@@ -59,6 +68,12 @@ test("releaseTabPayloadState clears tab arrays that can retain screenshots", () 
   assert.equal(state.history.column, "back");
   assert.equal(state.history.index, 0);
   assert.equal(state.webSearch.active, false);
+  assert.equal(state.launcherSearch.active, false);
+  assert.equal(state.launcherSearch.mode, "fallback");
+  assert.equal(state.launcherSearch.query, "");
+  assert.equal(state.launcherSearch.enabled, null);
+  assert.equal(state.launcherSearch.loading, false);
+  assert.deepEqual(state.launcherSearch.results, []);
   assert.equal(state.shortcutsOpen, false);
   assert.deepEqual(state.shortcutsCommands, []);
   assert.equal(state.shortcutsSelectedIndex, 0);

@@ -2,6 +2,7 @@ import { state } from "../state";
 import {
   closeOverlay,
   closeShortcutsPopover,
+  copyTabUrl,
   executeCommandById,
   executeSelectedShortcut,
   exitCommandMode,
@@ -12,10 +13,11 @@ import {
   togglePin,
   togglePlayPause,
   controlTabMedia,
-  restoreSession,
   closeTab,
   duplicateTab,
+  openLauncherUrl,
   openWebSearch,
+  restoreRecentItem,
   switchToActive,
   switchToRecent,
   createGroup,
@@ -44,6 +46,19 @@ export function handleGridClick(e: MouseEvent) {
       const tabId = parseInt(closeBtn.dataset.tabId || "0");
       if (tabId && !Number.isNaN(tabId)) {
         closeTab(tabId);
+      }
+      return;
+    }
+
+    const copyBtn = target.closest(".tab-copy-btn") as HTMLElement | null;
+    if (copyBtn) {
+      e.stopPropagation();
+      const idx = parseInt(copyBtn.dataset.tabIndex || "-1", 10);
+      const tabUrl =
+        copyBtn.dataset.url ||
+        (idx >= 0 ? state.filteredTabs[idx]?.url : undefined);
+      if (tabUrl) {
+        void copyTabUrl(tabUrl, copyBtn);
       }
       return;
     }
@@ -124,9 +139,12 @@ export function handleGridClick(e: MouseEvent) {
     if (!tabCard) return;
 
     if (state.viewMode === "recent" || tabCard.dataset.recent === "1") {
-      const sessionId = tabCard.dataset.sessionId;
-      if (sessionId) {
-        restoreSession(sessionId);
+      const idx = parseInt(tabCard.dataset.tabIndex || "-1", 10);
+      const tab = idx >= 0 ? state.filteredTabs[idx] : undefined;
+      if (tab) {
+        restoreRecentItem(tab);
+      } else if (tabCard.dataset.sessionId) {
+        restoreRecentItem({ sessionId: tabCard.dataset.sessionId });
       }
       return;
     }
@@ -136,6 +154,11 @@ export function handleGridClick(e: MouseEvent) {
       if (query) {
         openWebSearch(query);
       }
+      return;
+    }
+
+    if (tabCard.dataset.externalUrl) {
+      openLauncherUrl(tabCard.dataset.externalUrl);
       return;
     }
 
@@ -158,13 +181,34 @@ function getSelectedCardButton(selector: string): HTMLElement | null {
   return (card?.querySelector(selector) as HTMLElement | null) ?? null;
 }
 
+function getSelectedCardButtonByIndex(selector: string): HTMLElement | null {
+  const grid = state.domCache.grid;
+  if (!grid || state.selectedIndex < 0) return null;
+  const card = grid.querySelector(`.tab-card[data-tab-index="${state.selectedIndex}"]`);
+  return (card?.querySelector(selector) as HTMLElement | null) ?? null;
+}
+
+function handleCopyShortcut(e: KeyboardEvent): boolean {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  if (e.key.toLowerCase() !== "c") return false;
+  if (state.commandMode.active || state.history.active || state.webSearch.active) {
+    return false;
+  }
+  const tab = state.filteredTabs[state.selectedIndex];
+  if (!tab?.url || tab.isWebSearch) return false;
+  e.preventDefault();
+  void copyTabUrl(tab.url, getSelectedCardButtonByIndex(".tab-copy-btn"));
+  return true;
+}
+
 function handleMediaShortcut(e: KeyboardEvent): boolean {
   if (!e.altKey || e.ctrlKey || e.metaKey) return false;
   if (
     state.commandMode.active ||
     state.viewMode === "recent" ||
     state.history.active ||
-    state.webSearch.active
+    state.webSearch.active ||
+    state.launcherSearch.active
   ) {
     return false;
   }
@@ -306,8 +350,8 @@ function handleTabKey(e: KeyboardEvent, rawValue: string): void {
       );
       state.domCache.searchBox.focus();
     }
-  } else if (!trimmedVal.startsWith(";")) {
-    // Has text and not in history mode: search Google directly
+  } else if (!trimmedVal.startsWith(";") && !trimmedVal.startsWith("@")) {
+    // Has text and not in history or launcher mode: search Google directly
     openWebSearch(trimmedVal);
   } else {
     // Already in special mode: just navigate
@@ -355,7 +399,7 @@ export function handleKeyDown(e: KeyboardEvent) {
   // and let typing flow into the popover's own search box while blocking
   // background tab grid shortcuts underneath.
   if (state.shortcutsOpen) {
-    if (handleMediaShortcut(e)) {
+    if (handleCopyShortcut(e) || handleMediaShortcut(e)) {
       closeShortcutsPopover({ restoreFocus: true });
     }
     return;
@@ -378,8 +422,8 @@ export function handleKeyDown(e: KeyboardEvent) {
   ];
   const isHistoryNavKey = isInHistoryMode && historyNavKeys.includes(e.key);
 
-  // Avoid double-handling when typing in the search box; allow history nav keys and Alt media shortcuts through
-  if (handleMediaShortcut(e)) {
+  // Avoid double-handling when typing in the search box; allow history nav keys and Alt shortcuts through
+  if (handleCopyShortcut(e) || handleMediaShortcut(e)) {
     return;
   }
 
@@ -523,8 +567,10 @@ export function handleKeyDown(e: KeyboardEvent) {
               if (q) {
                 openWebSearch(q);
               }
-            } else if (state.viewMode === "recent" && selectedTab.sessionId) {
-              restoreSession(selectedTab.sessionId);
+            } else if (selectedTab.source && selectedTab.url) {
+              openLauncherUrl(selectedTab.url);
+            } else if (state.viewMode === "recent" && (selectedTab.sessionId || selectedTab.isRecent)) {
+              restoreRecentItem(selectedTab);
             } else if (selectedTab.id) {
               switchToTab(selectedTab.id);
             }
@@ -560,6 +606,7 @@ export function handleKeyDown(e: KeyboardEvent) {
         // Delete only applies to active tabs view
         if (
           state.viewMode !== "recent" &&
+          !state.launcherSearch.active &&
           state.filteredTabs.length > 0 &&
           state.selectedIndex >= 0 &&
           state.selectedIndex < state.filteredTabs.length
@@ -594,6 +641,7 @@ export function handleKeyDown(e: KeyboardEvent) {
         // Duplicate selected tab (only in active tabs view)
         if (
           state.viewMode !== "recent" &&
+          !state.launcherSearch.active &&
           state.filteredTabs.length > 0 &&
           state.selectedIndex >= 0 &&
           state.selectedIndex < state.filteredTabs.length
@@ -621,7 +669,7 @@ export function handleSearchKeydown(e: KeyboardEvent) {
       return;
     }
 
-    if (handleMediaShortcut(e)) {
+    if (handleCopyShortcut(e) || handleMediaShortcut(e)) {
       return;
     }
 
@@ -709,7 +757,7 @@ export function handleSearchKeydown(e: KeyboardEvent) {
 
     // '`' (backtick) duplicates the selected tab regardless of search box state
     if (e.key === "`") {
-      if (state.viewMode !== "recent") {
+      if (state.viewMode !== "recent" && !state.launcherSearch.active) {
         e.preventDefault();
         if (
           state.filteredTabs.length > 0 &&
@@ -766,6 +814,7 @@ export function handleSearchKeydown(e: KeyboardEvent) {
       e.preventDefault();
       if (
         state.viewMode !== "recent" &&
+        !state.launcherSearch.active &&
         state.filteredTabs.length > 0 &&
         state.selectedIndex >= 0 &&
         state.selectedIndex < state.filteredTabs.length
@@ -820,10 +869,12 @@ export function handleSearchKeydown(e: KeyboardEvent) {
       ) {
         const selectedTab = state.filteredTabs[state.selectedIndex];
 
-        if (state.viewMode === "recent" && selectedTab?.sessionId) {
-          restoreSession(selectedTab.sessionId);
+        if (state.viewMode === "recent" && (selectedTab?.sessionId || selectedTab?.isRecent)) {
+          restoreRecentItem(selectedTab);
         } else if (selectedTab?.isWebSearch && selectedTab.searchQuery) {
           openWebSearch(selectedTab.searchQuery);
+        } else if (selectedTab?.source && selectedTab.url) {
+          openLauncherUrl(selectedTab.url);
         } else if (selectedTab?.id && selectedTab.id >= 0) {
           switchToTab(selectedTab.id);
         }

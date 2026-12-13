@@ -777,6 +777,13 @@ export function showTabFlow(
 
   // Always open fresh (do not persist last used modes)
   state.webSearch.active = false;
+  state.launcherSearch.active = false;
+  state.launcherSearch.mode = "fallback";
+  state.launcherSearch.query = "";
+  state.launcherSearch.enabled = null;
+  state.launcherSearch.loading = false;
+  state.launcherSearch.requestSeq += 1;
+  state.launcherSearch.results = [];
   state.history.active = false;
   state.mediaFilterActive = false;
   state.duplicatesFilterActive = false;

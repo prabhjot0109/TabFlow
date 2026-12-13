@@ -3,6 +3,11 @@ import {
   requestBroadHostAccess,
   revokeBroadHostAccess,
 } from "../shared/host-access";
+import {
+  hasBookmarksAccess,
+  requestBookmarksAccess,
+  revokeBookmarksAccess,
+} from "../shared/launcher-access";
 
 type ViewMode = "grid" | "list";
 type QualityTier = "PERFORMANCE" | "NORMAL" | "HIGH";
@@ -34,6 +39,7 @@ const ELEMENTS = {
   saveBtn: document.getElementById("saveBtn") as HTMLButtonElement,
   resetBtn: document.getElementById("resetBtn") as HTMLButtonElement,
   hostAccess: document.getElementById("hostAccess") as HTMLInputElement,
+  launcherAccess: document.getElementById("launcherAccess") as HTMLInputElement,
   status: document.getElementById("status") as HTMLElement,
   configureShortcutsBtn: document.getElementById(
     "configureShortcutsBtn"
@@ -211,11 +217,41 @@ function handleHostAccessToggle() {
     });
 }
 
+function handleLauncherAccessToggle() {
+  const wantsAccess = ELEMENTS.launcherAccess.checked;
+  const apply = wantsAccess
+    ? requestBookmarksAccess()
+    : revokeBookmarksAccess();
+
+  apply
+    .then(async (succeeded) => {
+      const granted = await hasBookmarksAccess();
+      ELEMENTS.launcherAccess.checked = granted;
+
+      if (granted) {
+        setStatus("Bookmarks search enabled.");
+      } else if (wantsAccess && !succeeded) {
+        setStatus("Bookmarks access was declined.");
+      } else {
+        setStatus("Bookmarks access removed.");
+      }
+    })
+    .catch((error: unknown) => {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to update bookmarks access.";
+      setStatus(message, true);
+    });
+}
+
 async function initialize() {
   const settings = await loadSettings();
   writeFormValues(settings);
   ELEMENTS.hostAccess.checked = await hasBroadHostAccess();
   ELEMENTS.hostAccess.addEventListener("change", handleHostAccessToggle);
+  ELEMENTS.launcherAccess.checked = await hasBookmarksAccess();
+  ELEMENTS.launcherAccess.addEventListener("change", handleLauncherAccessToggle);
   ELEMENTS.saveBtn.addEventListener("click", handleSave);
   ELEMENTS.resetBtn.addEventListener("click", handleReset);
   ELEMENTS.configureShortcutsBtn.addEventListener("click", () => {

@@ -5,6 +5,7 @@ import {
   buildPlayButtonTitle,
   cleanupTabRendering,
   createCloseIcon,
+  createCopyIcon,
   createCommandIcon,
   createCommandPromptIcon,
   getFaviconUrl,
@@ -107,7 +108,8 @@ export function setLayoutViewMode(mode: "grid" | "list"): void {
     state.isOverlayVisible &&
     !state.commandMode.active &&
     !state.history.active &&
-    !state.webSearch.active
+    !state.webSearch.active &&
+    !state.launcherSearch.active
   ) {
     if (shouldUseVirtualRendering(state.filteredTabs.length)) {
       renderTabsVirtual(state.filteredTabs);
@@ -142,9 +144,14 @@ export function getActiveBaseTabs(tabs: Tab[] = state.currentTabs): Tab[] {
 
 export function getActiveSectionTitle(): string {
   if (state.commandMode.active) return "Commands";
-  if (state.viewMode === "recent") return "Recently Closed";
+  if (state.viewMode === "recent") {
+    return state.filteredTabs.length > 0
+      ? `Recently Closed (${state.filteredTabs.length})`
+      : "Recently Closed";
+  }
   if (state.history.active) return "Tab History";
   if (state.webSearch.active) return "Web Search";
+  if (state.launcherSearch.active) return "Bookmarks";
   if (state.selectedGroupId !== null) {
     const group = state.groups.find((g) => g.id === state.selectedGroupId);
     const groupLabel = group?.title?.trim() || "Group";
@@ -230,7 +237,8 @@ export function syncGroupsToolbar(): void {
     state.commandMode.active ||
     state.viewMode !== "active" ||
     state.history.active ||
-    state.webSearch.active
+    state.webSearch.active ||
+    state.launcherSearch.active
   ) {
     groupsBar.classList.add("hidden");
     groupsBar.replaceChildren();
@@ -314,7 +322,8 @@ export function syncMediaToolbar(): void {
     state.commandMode.active ||
     state.viewMode !== "active" ||
     state.history.active ||
-    state.webSearch.active
+    state.webSearch.active ||
+    state.launcherSearch.active
   ) {
     mediaBar.classList.add("hidden");
     mediaBar.replaceChildren();
@@ -377,7 +386,8 @@ export function syncDuplicatesToolbar(): void {
     state.commandMode.active ||
     state.viewMode !== "active" ||
     state.history.active ||
-    state.webSearch.active
+    state.webSearch.active ||
+    state.launcherSearch.active
   ) {
     duplicatesBar.classList.add("hidden");
     duplicatesBar.classList.remove("active");
@@ -446,6 +456,7 @@ export function syncWindowToolbar(): void {
 
   const visible =
     !state.commandMode.active &&
+    !state.launcherSearch.active &&
     shouldShowWindowToggle({
       windows: state.windows,
       viewMode: state.viewMode,
@@ -785,6 +796,84 @@ export function closeOverlay() {
   }
 }
 
+const copyResetTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+async function writeTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand below for non-secure origins or restricted contexts.
+  }
+
+  try {
+    const activeBefore = state.shadowRoot?.activeElement as HTMLElement | null;
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.left = "-9999px";
+    textarea.style.opacity = "0";
+    const mountTarget =
+      state.shadowRoot || document.body || document.documentElement;
+    if (!mountTarget) return false;
+    mountTarget.appendChild(textarea);
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const copied = document.execCommand("copy");
+    textarea.remove();
+    if (activeBefore && typeof activeBefore.focus === "function") {
+      activeBefore.focus({ preventScroll: true });
+    } else if (state.domCache.searchBox) {
+      state.domCache.searchBox.focus({ preventScroll: true });
+    }
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
+function markCopyButtonCopied(btnElement?: HTMLElement | null): void {
+  if (!btnElement) return;
+  const existing = copyResetTimers.get(btnElement);
+  if (existing) {
+    clearTimeout(existing);
+  }
+
+  btnElement.classList.add("copied");
+  btnElement.title = "Copied!";
+  btnElement.setAttribute("aria-label", "Copied URL");
+  btnElement.replaceChildren(createCopyIcon(true));
+
+  const timer = setTimeout(() => {
+    copyResetTimers.delete(btnElement);
+    if (!btnElement.isConnected) return;
+    btnElement.classList.remove("copied");
+    btnElement.title = "Copy URL (Alt+C)";
+    btnElement.setAttribute("aria-label", "Copy URL");
+    btnElement.replaceChildren(createCopyIcon(false));
+  }, 1500);
+  copyResetTimers.set(btnElement, timer);
+}
+
+export async function copyTabUrl(
+  url: string | undefined,
+  btnElement?: HTMLElement | null,
+): Promise<boolean> {
+  const trimmed = typeof url === "string" ? url.trim() : "";
+  if (!trimmed) return false;
+
+  const ok = await writeTextToClipboard(trimmed);
+  if (ok) {
+    markCopyButtonCopied(btnElement);
+  }
+  return ok;
+}
+
 export function switchToTab(tabId: number) {
   try {
     if (!tabId || typeof tabId !== "number") {
@@ -832,6 +921,31 @@ export function restoreSession(sessionId: string) {
     closeOverlay();
   } catch (error) {
     console.error("[Tab Flow] Exception in restoreSession:", error);
+    closeOverlay();
+  }
+}
+
+export function restoreRecentItem(tab: Tab | undefined | null): void {
+  if (!tab) return;
+  if (tab.sessionId) {
+    restoreSession(tab.sessionId);
+    return;
+  }
+  if (tab.url) {
+    const trimmed = tab.url.trim();
+    if (!trimmed) return;
+    try {
+      chrome.runtime.sendMessage(
+        { action: "restoreClosedTab", url: trimmed },
+        (response) => {
+          if (chrome.runtime.lastError || !response?.success) {
+            window.open(trimmed, "_blank", "noopener,noreferrer");
+          }
+        },
+      );
+    } catch {
+      window.open(trimmed, "_blank", "noopener,noreferrer");
+    }
     closeOverlay();
   }
 }
@@ -1178,6 +1292,34 @@ export function togglePin(tabId: number): void {
   } catch (error) {
     console.error("[Tab Flow] Exception in togglePin:", error);
   }
+}
+
+export function openOptionsPageAndClose(): void {
+  try {
+    chrome.runtime.sendMessage({ action: "openOptionsPage" }, () => {
+      if (chrome.runtime.lastError) {
+        // Ignore
+      }
+    });
+  } catch {
+    // Ignore
+  }
+  closeOverlay();
+}
+
+export function openLauncherUrl(url: string): void {
+  const trimmed = url.trim();
+  if (!trimmed) return;
+  try {
+    chrome.runtime.sendMessage({ action: "openUrl", url: trimmed }, (response) => {
+      if (chrome.runtime.lastError || !response?.success) {
+        window.open(trimmed, "_blank", "noopener,noreferrer");
+      }
+    });
+  } catch {
+    window.open(trimmed, "_blank", "noopener,noreferrer");
+  }
+  closeOverlay();
 }
 
 export function openWebSearch(query: string): void {
@@ -1685,12 +1827,19 @@ export function switchToActive() {
 export async function switchToRecent() {
   if (state.viewMode === "recent") return;
   setViewMode("recent");
-  let items: any[] = [];
+  let items: Array<{
+    kind?: "tab" | "window";
+    sessionId?: string;
+    closedAt?: number;
+    title?: string;
+    url?: string;
+    favIconUrl?: string;
+  }> = [];
   try {
     items = await new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage(
-          { action: "getRecentlyClosed", maxResults: 10 },
+          { action: "getRecentlyClosed", maxResults: 100 },
           (res) => {
             if (chrome.runtime.lastError) {
               console.debug(
@@ -1712,17 +1861,23 @@ export async function switchToRecent() {
     console.debug("[Tab Flow] Failed to load recently closed:", e);
   }
   state.recentItems = items.map((it, idx) => ({
-    id: undefined, // Recent items don't have tab IDs
-    title: it.title,
-    url: it.url,
-    favIconUrl: it.favIconUrl,
+    id: undefined, // Recent items don't have open tab IDs
+    title: it.title || it.url || "Untitled",
+    url: it.url || "",
+    favIconUrl: it.favIconUrl || "",
     screenshot: null,
     sessionId: it.sessionId,
+    isRecent: true,
+    closedAt: typeof it.closedAt === "number" ? it.closedAt : undefined,
+    sessionKind: it.kind === "window" ? "window" : "tab",
     index: idx,
   }));
   state.currentTabs = state.recentItems;
-  state.filteredTabs = state.recentItems; // No grouping for recent items usually
+  state.filteredTabs = state.recentItems;
   state.selectedIndex = 0;
+  if (state.domCache?.sectionTitle) {
+    state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+  }
   if (state.domCache.grid) {
     state.domCache.grid.classList.add("recent-mode");
     state.domCache.grid.scrollTop = 0;
@@ -1732,17 +1887,15 @@ export async function switchToRecent() {
 }
 
 function getSelectedOpenTabFallback(): Tab | null {
-  if (state.viewMode === "active") {
-    const selected = state.filteredTabs[state.selectedIndex];
-    if (
-      selected &&
-      typeof selected.id === "number" &&
-      selected.id >= 0 &&
-      !selected.isWebSearch &&
-      !selected.sessionId
-    ) {
-      return selected;
-    }
+  const selected = state.filteredTabs[state.selectedIndex];
+  if (
+    selected &&
+    !selected.isWebSearch &&
+    (state.viewMode === "active"
+      ? (typeof selected.id === "number" && selected.id >= 0) || Boolean(selected.source)
+      : Boolean(selected.sessionId || selected.isRecent))
+  ) {
+    return selected;
   }
 
   if (typeof state.activeTabId === "number") {
@@ -2077,6 +2230,12 @@ export function clearAllFiltersAction(): void {
   state.windowScope = "all";
   state.history.active = false;
   state.webSearch.active = false;
+  state.launcherSearch.active = false;
+  state.launcherSearch.mode = "fallback";
+  state.launcherSearch.query = "";
+  state.launcherSearch.loading = false;
+  state.launcherSearch.requestSeq += 1;
+  state.launcherSearch.results = [];
   state.activeTabs = getScopedTabs(state.allTabs, "all");
   state.currentTabs = state.activeTabs;
   if (state.viewMode !== "active") {
@@ -2120,6 +2279,24 @@ export function executeCommandById(commandId: CommandId): void {
         switchToTab(targetTab.id);
       }
       break;
+
+    case "copy-url": {
+      const copyTarget = targetTab ?? state.filteredTabs[state.selectedIndex] ?? null;
+      if (copyTarget?.url && !copyTarget.isWebSearch) {
+        leaveCommandMode(true);
+        const cardBtn =
+          (typeof copyTarget.id === "number"
+            ? (state.domCache.grid?.querySelector(
+                `.tab-card[data-tab-id="${copyTarget.id}"] .tab-copy-btn`,
+              ) as HTMLElement | null)
+            : null) ??
+          (state.domCache.grid?.querySelector(
+            `.tab-card[data-tab-index="${state.selectedIndex}"] .tab-copy-btn`,
+          ) as HTMLElement | null);
+        void copyTabUrl(copyTarget.url, cardBtn);
+      }
+      break;
+    }
 
     case "duplicate-tab":
       if (targetTab?.id) {
@@ -2242,6 +2419,27 @@ export function executeCommandById(commandId: CommandId): void {
       }
       break;
 
+    case "open-launcher-search":
+      if (wasInCommandMode) {
+        state.commandMode.active = false;
+        state.commandMode.targetTabId = null;
+        state.commandMode.commands = [];
+        state.commandMode.selectedIndex = 0;
+        syncCommandModeChrome(false, null);
+      }
+      if (state.viewMode !== "active") {
+        state.viewMode = "active";
+        state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+        state.currentTabs = state.activeTabs;
+      }
+      if (state.domCache.searchBox) {
+        state.domCache.searchBox.value = "@";
+        state.domCache.searchBox.focus();
+        state.domCache.searchBox.setSelectionRange(1, 1);
+        handleSearch({ target: state.domCache.searchBox } as unknown as Event);
+      }
+      break;
+
     case "open-web-search":
       if (wasInCommandMode) {
         state.commandMode.active = false;
@@ -2295,12 +2493,7 @@ export function executeCommandById(commandId: CommandId): void {
       break;
 
     case "open-settings":
-      chrome.runtime.sendMessage({ action: "openOptionsPage" }, () => {
-        if (chrome.runtime.lastError) {
-          // Ignore
-        }
-      });
-      closeOverlay();
+      openOptionsPageAndClose();
       break;
   }
 }

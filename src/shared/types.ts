@@ -33,6 +33,11 @@ export interface Tab {
   groupId?: number;
   isWebSearch?: boolean;
   searchQuery?: string;
+  source?: "bookmark";
+  folderPath?: string;
+  isRecent?: boolean;
+  closedAt?: number;
+  sessionKind?: "tab" | "window";
   index?: number;
   lastAccessed?: number;
 }

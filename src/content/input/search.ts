@@ -3,6 +3,7 @@ import {
   closeShortcutsPopover,
   getActiveSectionTitle,
   getCommandTargetTab,
+  openOptionsPageAndClose,
   refreshCommandPalette,
   switchToActive,
   switchToRecent,
@@ -12,8 +13,9 @@ import {
   syncMediaToolbar,
   syncWindowToolbar,
 } from "../actions";
-import { filterActiveTabs, fuzzyMatch } from "./tab-filter";
+import { filterActiveTabs, fuzzyMatch, matchTabFields } from "./tab-filter";
 import {
+  renderLauncherEmptyState,
   renderTabsStandard,
   renderTabsVirtual,
   renderHistoryView,
@@ -174,6 +176,136 @@ const requestIdle =
 const cancelIdle =
   typeof cancelIdleCallback !== "undefined" ? cancelIdleCallback : clearTimeout;
 
+let launcherDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function resetLauncherSearchState(): void {
+  if (launcherDebounceTimer) {
+    clearTimeout(launcherDebounceTimer);
+    launcherDebounceTimer = null;
+  }
+  state.launcherSearch.active = false;
+  state.launcherSearch.mode = "fallback";
+  state.launcherSearch.query = "";
+  state.launcherSearch.loading = false;
+  state.launcherSearch.requestSeq += 1;
+  state.launcherSearch.results = [];
+}
+
+function applyLauncherDisabledEmptyState(): void {
+  renderLauncherEmptyState({
+    title: "Bookmarks search is off",
+    hint: "Enable optional Bookmarks access in Settings to search your saved bookmarks here.",
+    actionLabel: "Open Settings",
+    onAction: openOptionsPageAndClose,
+  });
+}
+
+function executeLauncherSearch(
+  query: string,
+  mode: "fallback" | "prefix",
+  seq: number,
+): void {
+  state.launcherSearch.loading = true;
+  try {
+    chrome.runtime.sendMessage(
+      { action: "searchBookmarks", query, limit: 30 },
+      (response) => {
+        if (!state.isOverlayVisible || seq !== state.launcherSearch.requestSeq) {
+          return;
+        }
+        state.launcherSearch.loading = false;
+        if (
+          chrome.runtime.lastError ||
+          state.commandMode.active ||
+          state.history.active ||
+          state.webSearch.active ||
+          state.viewMode !== "active"
+        ) {
+          return;
+        }
+
+        const enabled = Boolean(response?.success && response?.enabled);
+        state.launcherSearch.enabled = enabled;
+
+        if (!enabled) {
+          if (mode === "prefix") {
+            applyLauncherDisabledEmptyState();
+          }
+          return;
+        }
+
+        const results = Array.isArray(response.results) ? response.results : [];
+        if (results.length > 0) {
+          state.launcherSearch.active = true;
+          state.launcherSearch.mode = mode;
+          state.launcherSearch.query = query;
+          state.launcherSearch.results = results;
+          state.filteredTabs = results;
+          state.selectedIndex = 0;
+
+          if (state.domCache.grid) {
+            state.domCache.grid.classList.add("search-mode");
+            state.domCache.grid.classList.remove("recent-mode");
+          }
+          if (state.domCache.sectionTitle) {
+            state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+          }
+          syncWindowToolbar();
+          syncGroupsToolbar();
+          syncMediaToolbar();
+          syncDuplicatesToolbar();
+          resetGridScroll();
+          renderTabsStandard(state.filteredTabs);
+          return;
+        }
+
+        if (mode === "prefix") {
+          renderLauncherEmptyState({
+            title: query
+              ? "No matching bookmarks"
+              : "No saved bookmarks found",
+            hint: query
+              ? "Try another keyword or clear @ to return to open tabs."
+              : "Type after @ to search saved bookmarks across all folders.",
+          });
+        } else {
+          renderLauncherEmptyState({
+            title: "No matching tabs or bookmarks",
+          });
+        }
+      },
+    );
+  } catch {
+    if (seq === state.launcherSearch.requestSeq) {
+      state.launcherSearch.loading = false;
+    }
+  }
+}
+
+function scheduleLauncherSearch(
+  query: string,
+  mode: "fallback" | "prefix",
+): void {
+  if (launcherDebounceTimer) {
+    clearTimeout(launcherDebounceTimer);
+    launcherDebounceTimer = null;
+  }
+
+  state.launcherSearch.requestSeq += 1;
+  const seq = state.launcherSearch.requestSeq;
+  const delayMs = mode === "prefix" && query.length === 0 ? 0 : mode === "prefix" ? 60 : 150;
+
+  if (delayMs === 0) {
+    executeLauncherSearch(query, mode, seq);
+    return;
+  }
+
+  launcherDebounceTimer = setTimeout(() => {
+    launcherDebounceTimer = null;
+    executeLauncherSearch(query, mode, seq);
+  }, delayMs);
+}
+
 // Create smart search handler with combined throttle + debounce + requestIdleCallback
 export function createSmartSearchHandler() {
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -250,6 +382,7 @@ export function handleSearch(e: Event) {
       }
       state.webSearch.active = false;
       state.history.active = false;
+      resetLauncherSearchState();
       refreshCommandPalette(rawVal);
       return;
     }
@@ -267,13 +400,15 @@ export function handleSearch(e: Event) {
       const shouldHideHint =
         query.length > 0 ||
         state.viewMode === "recent" ||
-        state.webSearch.active;
+        state.webSearch.active ||
+        query.startsWith("@");
       state.domCache.tabHint.classList.toggle("hidden", shouldHideHint);
     }
 
     // History Mode: starts with ;
     if (query.startsWith(";")) {
       state.webSearch.active = false;
+      resetLauncherSearchState();
       state.history.active = true;
       if (state.domCache.grid) {
         state.domCache.grid.classList.add("search-mode");
@@ -304,6 +439,7 @@ export function handleSearch(e: Event) {
 
     // Web Search Mode: entered via Tab (no '?' prefix)
     if (state.viewMode !== "recent" && state.webSearch.active) {
+      resetLauncherSearchState();
       const searchQuery = query;
       const webSearchTab = {
         title: searchQuery
@@ -336,7 +472,39 @@ export function handleSearch(e: Event) {
       return;
     }
 
-    // Remove search-mode class when not in web search/history
+    // Direct Bookmarks & History prefix mode: '@'
+    if (state.viewMode === "active" && query.startsWith("@")) {
+      const launcherQuery = query.slice(1).trim();
+      state.launcherSearch.active = true;
+      state.launcherSearch.mode = "prefix";
+      state.launcherSearch.query = launcherQuery;
+      state.filteredTabs = [];
+      state.selectedIndex = 0;
+
+      if (state.domCache.grid) {
+        state.domCache.grid.classList.add("search-mode");
+        state.domCache.grid.classList.remove("recent-mode");
+      }
+      if (state.domCache.sectionTitle) {
+        state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+      }
+      syncWindowToolbar();
+      syncGroupsToolbar();
+      syncMediaToolbar();
+      syncDuplicatesToolbar();
+      resetGridScroll();
+
+      if (state.launcherSearch.enabled === false) {
+        applyLauncherDisabledEmptyState();
+      } else {
+        scheduleLauncherSearch(launcherQuery, "prefix");
+      }
+      return;
+    }
+
+    resetLauncherSearchState();
+
+    // Remove search-mode class when not in web search/history/launcher
     if (state.domCache.grid) {
       state.domCache.grid.classList.remove("search-mode");
     }
@@ -371,10 +539,13 @@ export function handleSearch(e: Event) {
         state.filteredTabs = state.currentTabs;
       } else {
         const scoredTabs = state.currentTabs.map((tab) => {
-          const titleMatch = fuzzyMatch(tab.title, query);
-          const urlMatch = fuzzyMatch(tab.url, query);
-          const bestMatch =
-            titleMatch.score > urlMatch.score ? titleMatch : urlMatch;
+          const bestMatch = matchTabFields(
+            [
+              { text: tab.title, weight: 5 },
+              { text: tab.url, weight: 0 },
+            ],
+            query,
+          );
           return {
             tab,
             match: bestMatch.match,
@@ -413,6 +584,15 @@ export function handleSearch(e: Event) {
       renderTabsVirtual(state.filteredTabs);
     } else {
       renderTabsStandard(state.filteredTabs);
+    }
+
+    if (
+      state.viewMode === "active" &&
+      state.filteredTabs.length === 0 &&
+      query.length >= 2 &&
+      state.launcherSearch.enabled !== false
+    ) {
+      scheduleLauncherSearch(query, "fallback");
     }
   } catch (error) {
     console.error("[Tab Flow] Error in handleSearch:", error);

@@ -21,6 +21,15 @@ type ReleasableTabPayloadState = {
   webSearch: {
     active: boolean;
   };
+  launcherSearch?: {
+    active: boolean;
+    mode: "fallback" | "prefix";
+    query: string;
+    enabled: boolean | null;
+    loading: boolean;
+    requestSeq: number;
+    results: unknown[];
+  };
   shortcutsOpen?: boolean;
   shortcutsCommands?: unknown[];
   shortcutsSelectedIndex?: number;
@@ -53,6 +62,16 @@ export function releaseTabPayloadState(state: ReleasableTabPayloadState): void {
   state.history.index = 0;
 
   state.webSearch.active = false;
+
+  if ("launcherSearch" in state && state.launcherSearch) {
+    state.launcherSearch.active = false;
+    state.launcherSearch.mode = "fallback";
+    state.launcherSearch.query = "";
+    state.launcherSearch.enabled = null;
+    state.launcherSearch.loading = false;
+    state.launcherSearch.requestSeq += 1;
+    state.launcherSearch.results = [];
+  }
 
   if ("shortcutsOpen" in state) state.shortcutsOpen = false;
   if ("shortcutsCommands" in state) state.shortcutsCommands = [];

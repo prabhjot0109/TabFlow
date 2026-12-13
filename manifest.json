@@ -18,6 +18,9 @@
     "sessions",
     "favicon"
   ],
+  "optional_permissions": [
+    "bookmarks"
+  ],
   "optional_host_permissions": [
     "*://*/*"
   ],

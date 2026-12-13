@@ -836,6 +836,13 @@
   opacity: 1;
 }
 
+.tab-flow-grid.list-view .tab-copy-btn {
+  bottom: auto;
+  top: 50%;
+  left: 16px;
+  transform: translateY(-50%);
+}
+
 .tab-flow-grid.list-view .tab-media-controls {
   position: relative;
   bottom: auto;
@@ -1345,6 +1352,89 @@
   border-color: var(--border-hover);
 }
 
+.launcher-source-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.launcher-source-badge.bookmark {
+  background: rgba(138, 180, 248, 0.14);
+  border: 1px solid rgba(138, 180, 248, 0.35);
+  color: var(--accent);
+}
+
+.launcher-folder-badge,
+.recent-time-badge,
+.recent-window-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.launcher-folder-badge {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+}
+
+.recent-window-badge {
+  color: var(--text-secondary);
+}
+
+.launcher-empty-state {
+  gap: 8px;
+}
+
+.launcher-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.launcher-empty-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 360px;
+}
+
+.launcher-enable-btn {
+  margin-top: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-hover);
+  background: var(--btn-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.launcher-enable-btn:hover {
+  background: var(--btn-bg-hover);
+  border-color: var(--accent);
+}
+
 .tab-favicon {
   width: 16px;
   height: 16px;
@@ -1429,6 +1519,62 @@
 
 .tab-close-btn:active {
   opacity: 0.8;
+}
+
+/* Copy URL Button (left side, inline with media controls) */
+.tab-copy-btn {
+  position: absolute;
+  bottom: 58px;
+  left: 12px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--btn-color);
+  opacity: 0;
+  cursor: pointer;
+  z-index: 10;
+  transition:
+    opacity var(--transition-fast),
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.tab-copy-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.tab-card:hover .tab-copy-btn,
+.tab-copy-btn:focus-visible {
+  opacity: 0.9;
+}
+
+.tab-copy-btn:hover {
+  background: var(--btn-bg-hover);
+  border-color: var(--btn-border);
+  color: var(--btn-color);
+  opacity: 1;
+}
+
+.tab-copy-btn.copied {
+  opacity: 1;
+  color: var(--success);
+  background: rgba(89, 212, 153, 0.16);
+  border-color: rgba(89, 212, 153, 0.45);
+}
+
+@media (prefers-color-scheme: light) {
+  .tab-copy-btn.copied {
+    color: #137345;
+    background: rgba(18, 128, 76, 0.12);
+    border-color: rgba(18, 128, 76, 0.35);
+  }
 }
 
 .tab-mute-btn.muted {
@@ -1871,6 +2017,14 @@ kbd:hover {
 
 .tab-flow-grid.recent-mode .tab-close-btn {
   display: none;
+}
+
+.tab-flow-grid.recent-mode .tab-copy-btn,
+.tab-flow-grid.search-mode .tab-copy-btn {
+  bottom: auto;
+  top: 50%;
+  left: 18px;
+  transform: translateY(-50%);
 }
 
 /* Search mode styles - Column Layout (same as recent) */

@@ -7,6 +7,8 @@ import { PERF_CONFIG } from "../config";
 import { LRUCache } from "../cache/lru-cache";
 import * as mediaTracker from "../services/media-tracker";
 import * as mediaController from "../services/media-controller";
+import * as launcherSearch from "../services/launcher-search";
+import * as closedTabs from "../services/closed-tabs";
 import * as screenshot from "../services/screenshot";
 import {
   buildFlowPayload,
@@ -30,6 +32,7 @@ type MessageAction =
   | "reportMediaPresence"
   | "getRecentlyClosed"
   | "restoreSession"
+  | "restoreClosedTab"
   | "switchToTab"
   | "closeTab"
   | "closeTabs"
@@ -41,6 +44,8 @@ type MessageAction =
   | "pauseAllMedia"
   | "muteAllMedia"
   | "searchWeb"
+  | "searchBookmarks"
+  | "openUrl"
   | "openTabFlow"
   | "openQuickSwitch"
   | "openOptionsPage"
@@ -66,6 +71,7 @@ type IncomingMessage =
     }
   | { action: "getRecentlyClosed"; maxResults?: number }
   | { action: "restoreSession"; sessionId?: string }
+  | { action: "restoreClosedTab"; url?: string }
   | { action: "switchToTab"; tabId?: number }
   | { action: "closeTab"; tabId?: number }
   | { action: "closeTabs"; tabIds?: number[] }
@@ -81,6 +87,8 @@ type IncomingMessage =
   | { action: "pauseAllMedia"; tabIds?: number[] }
   | { action: "muteAllMedia"; tabIds?: number[]; muted?: boolean }
   | { action: "searchWeb"; query?: string }
+  | { action: "searchBookmarks"; query?: string; limit?: number }
+  | { action: "openUrl"; url?: string }
   | { action: "openTabFlow" }
   | { action: "openQuickSwitch" }
   | { action: "openOptionsPage" }
@@ -105,6 +113,7 @@ const MESSAGE_ACTIONS: ReadonlySet<MessageAction> = new Set([
   "reportMediaPresence",
   "getRecentlyClosed",
   "restoreSession",
+  "restoreClosedTab",
   "switchToTab",
   "closeTab",
   "closeTabs",
@@ -116,6 +125,8 @@ const MESSAGE_ACTIONS: ReadonlySet<MessageAction> = new Set([
   "pauseAllMedia",
   "muteAllMedia",
   "searchWeb",
+  "searchBookmarks",
+  "openUrl",
   "openTabFlow",
   "openQuickSwitch",
   "openOptionsPage",
@@ -205,52 +216,14 @@ export async function handleMessage(
 
       case "getRecentlyClosed":
         try {
-          const apiMax = 25;
           const uiMax = Math.min(
-            25,
+            100,
             typeof parsedRequest.maxResults === "number"
               ? parsedRequest.maxResults
-              : 10
+              : 100
           );
-          const sessions = await chrome.sessions.getRecentlyClosed({
-            maxResults: apiMax,
-          });
-          const items = [];
-          for (const s of sessions) {
-            if (s.tab) {
-              items.push({
-                kind: "tab",
-                sessionId: s.tab.sessionId,
-                lastModified: s.lastModified,
-                title: s.tab.title || "Untitled",
-                url: s.tab.url || "",
-                favIconUrl: s.tab.favIconUrl || "",
-              });
-            } else if (s.window && Array.isArray(s.window.tabs)) {
-              for (const t of s.window.tabs) {
-                items.push({
-                  kind: "tab",
-                  sessionId: t.sessionId || s.window.sessionId,
-                  lastModified: s.lastModified,
-                  title: t.title || "Untitled",
-                  url: t.url || "",
-                  favIconUrl: t.favIconUrl || "",
-                });
-              }
-            } else if (s.window && s.window.sessionId) {
-              items.push({
-                kind: "window",
-                sessionId: s.window.sessionId,
-                lastModified: s.lastModified,
-                title: "Window",
-                url: "",
-                favIconUrl: "",
-              });
-            }
-          }
-          items.sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
-          const limited = items.slice(0, uiMax);
-          sendResponse({ success: true, items: limited });
+          const items = await closedTabs.getRecentlyClosedItems(uiMax);
+          sendResponse({ success: true, items });
         } catch (error: unknown) {
           console.error("[ERROR] Failed to get recently closed:", error);
           sendResponse({ success: false, error: getErrorMessage(error) });
@@ -273,6 +246,24 @@ export async function handleMessage(
           sendResponse({ success: false, error: getErrorMessage(error) });
         }
         break;
+
+      case "restoreClosedTab": {
+        const url =
+          typeof parsedRequest.url === "string" ? parsedRequest.url.trim() : "";
+        if (!closedTabs.isTrackableClosedUrl(url)) {
+          sendResponse({ success: false, error: "Invalid URL" });
+          return;
+        }
+        try {
+          const tabId = await openUrlInTargetWindow(sender, url);
+          await closedTabs.removeTrackedClosedTab(url);
+          sendResponse({ success: true, tabId });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to restore closed tab:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
 
       case "switchToTab":
         if (!parsedRequest.tabId || typeof parsedRequest.tabId !== "number") {
@@ -593,21 +584,45 @@ export async function handleMessage(
           return;
         }
         try {
-          const targetWindowId = await resolveTargetNormalWindowId(sender);
-          const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-          const created = await chrome.tabs.create({
-            url: searchUrl,
-            active: true,
-            ...(targetWindowId !== null ? { windowId: targetWindowId } : {}),
-          });
-          if (created.windowId) {
-            await chrome.windows
-              .update(created.windowId, { focused: true })
-              .catch(() => {});
-          }
-          sendResponse({ success: true, tabId: created.id });
+          const tabId = await openUrlInTargetWindow(
+            sender,
+            `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+          );
+          sendResponse({ success: true, tabId });
         } catch (error: unknown) {
           console.error("[ERROR] Failed to open web search:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "searchBookmarks": {
+        const query =
+          typeof parsedRequest.query === "string" ? parsedRequest.query : "";
+        const limit =
+          typeof parsedRequest.limit === "number" ? parsedRequest.limit : 30;
+        try {
+          const result = await launcherSearch.searchBookmarks(query, limit);
+          sendResponse({ success: true, ...result });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to search bookmarks:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "openUrl": {
+        const url =
+          typeof parsedRequest.url === "string" ? parsedRequest.url.trim() : "";
+        if (!launcherSearch.isNavigableBookmarkUrl(url)) {
+          sendResponse({ success: false, error: "Invalid URL" });
+          return;
+        }
+        try {
+          const tabId = await openUrlInTargetWindow(sender, url);
+          sendResponse({ success: true, tabId });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to open URL:", error);
           sendResponse({ success: false, error: getErrorMessage(error) });
         }
         break;
@@ -840,6 +855,24 @@ export async function handleMessage(
     console.error(`[ERROR] Message handler failed:`, error);
     sendResponse({ success: false, error: getErrorMessage(error) });
   }
+}
+
+async function openUrlInTargetWindow(
+  sender: chrome.runtime.MessageSender,
+  url: string,
+): Promise<number | undefined> {
+  const targetWindowId = await resolveTargetNormalWindowId(sender);
+  const created = await chrome.tabs.create({
+    url,
+    active: true,
+    ...(targetWindowId !== null ? { windowId: targetWindowId } : {}),
+  });
+  if (created.windowId) {
+    await chrome.windows
+      .update(created.windowId, { focused: true })
+      .catch(() => {});
+  }
+  return created.id;
 }
 
 async function resolveTargetNormalWindowId(

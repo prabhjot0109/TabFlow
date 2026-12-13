@@ -10,6 +10,7 @@ import { LRUCache } from "./cache/lru-cache";
 import { perfMetrics } from "./utils/performance";
 import * as mediaTracker from "./services/media-tracker";
 import * as mediaController from "./services/media-controller";
+import * as closedTabs from "./services/closed-tabs";
 import * as screenshot from "./services/screenshot";
 import mediaObserverPath from "../content/media-observer.ts?script";
 import {
@@ -302,6 +303,7 @@ async function initialize(): Promise<void> {
   // Load persisted data
   await mediaTracker.loadTabsWithMedia();
   await screenshot.loadQualityTierFromStorage();
+  await closedTabs.initClosedTabsTracker();
 
   await syncMediaScriptRegistration(hasBroadHostAccessSync());
 
@@ -470,6 +472,14 @@ if (typeof chrome !== "undefined" && chrome.tabs) {
   );
 
   // Listen for tab updates
+  chrome.tabs.onCreated?.addListener((tab: chrome.tabs.Tab) => {
+    try {
+      closedTabs.recordLiveTab(tab);
+    } catch (e) {
+      console.debug("[TAB] Error in onCreated:", e);
+    }
+  });
+
   chrome.tabs.onUpdated.addListener(
     (
       tabId: number,
@@ -477,6 +487,7 @@ if (typeof chrome !== "undefined" && chrome.tabs) {
       tab: chrome.tabs.Tab,
     ) => {
       try {
+        closedTabs.recordLiveTab(tab);
         if (changeInfo.status === "loading") {
           mediaTracker.removeMediaTab(tabId);
           if (
@@ -516,6 +527,7 @@ if (typeof chrome !== "undefined" && chrome.tabs) {
   // Clean up when tabs are closed
   chrome.tabs.onRemoved.addListener((tabId: number) => {
     try {
+      void closedTabs.recordClosedTabById(tabId);
       screenshotCache.delete(tabId);
       mediaTracker.removeMediaTab(tabId);
       console.debug(`[CLEANUP] Removed tab ${tabId} from cache`);

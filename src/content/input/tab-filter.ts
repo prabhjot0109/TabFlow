@@ -145,6 +145,62 @@ export function fuzzyMatch(text: string | null | undefined, query: string) {
   return { match: true, score: Math.max(1, score) };
 }
 
+export function matchTabFields(
+  fields: Array<{ text: string | null | undefined; weight?: number }>,
+  query: string,
+): { match: boolean; score: number } {
+  const trimmed = String(query ?? "").trim();
+  if (!trimmed) return { match: true, score: 1 };
+
+  const terms = trimmed.split(/\s+/).filter(Boolean);
+  if (terms.length <= 1) {
+    let bestScore = 0;
+    let matched = false;
+    for (const field of fields) {
+      const res = fuzzyMatch(field.text, trimmed);
+      if (!res.match) continue;
+      const weighted = res.score + (field.weight ?? 0);
+      if (!matched || weighted > bestScore) {
+        bestScore = weighted;
+        matched = true;
+      }
+    }
+    return matched ? { match: true, score: Math.max(1, bestScore) } : { match: false, score: 0 };
+  }
+
+  let totalScore = 0;
+  for (const term of terms) {
+    let termBest = 0;
+    let termMatched = false;
+    for (const field of fields) {
+      const res = fuzzyMatch(field.text, term);
+      if (!res.match) continue;
+      const weighted = res.score + (field.weight ?? 0);
+      if (!termMatched || weighted > termBest) {
+        termBest = weighted;
+        termMatched = true;
+      }
+    }
+    if (!termMatched) {
+      return { match: false, score: 0 };
+    }
+    totalScore += termBest;
+  }
+
+  let fullPhraseBonus = 0;
+  for (const field of fields) {
+    if (fuzzyMatch(field.text, trimmed).match) {
+      fullPhraseBonus = 15;
+      break;
+    }
+  }
+
+  return {
+    match: true,
+    score: Math.max(1, totalScore / terms.length + fullPhraseBonus),
+  };
+}
+
 export interface DuplicateSummary {
   duplicateCount: number;
   duplicateGroupCount: number;
@@ -327,10 +383,13 @@ export function filterActiveTabs(options: {
 
   return baseTabs
     .map((tab) => {
-      const titleMatch = fuzzyMatch(tab.title, trimmedQuery);
-      const urlMatch = fuzzyMatch(tab.url, trimmedQuery);
-      const bestMatch =
-        titleMatch.score > urlMatch.score ? titleMatch : urlMatch;
+      const bestMatch = matchTabFields(
+        [
+          { text: tab.title, weight: 5 },
+          { text: tab.url, weight: 0 },
+        ],
+        trimmedQuery,
+      );
       return { tab, match: bestMatch.match, score: bestMatch.score };
     })
     .filter((item) => item.match)

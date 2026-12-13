@@ -15,6 +15,7 @@ export type CommandCategory =
 
 export type BuiltinCommandId =
   | "switch-tab"
+  | "copy-url"
   | "duplicate-tab"
   | "toggle-pin"
   | "create-group"
@@ -28,6 +29,7 @@ export type BuiltinCommandId =
   | "toggle-view-mode"
   | "toggle-recent"
   | "open-history"
+  | "open-launcher-search"
   | "open-web-search"
   | "cycle-window-scope"
   | "toggle-media-filter"
@@ -152,6 +154,12 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
       !target.sessionId,
   );
   const canActOnOpenTab = context.viewMode === "active" && hasRealTabTarget;
+  const canCopyUrl = Boolean(
+    target &&
+      typeof target.url === "string" &&
+      target.url.trim().length > 0 &&
+      !target.isWebSearch,
+  );
 
   const isTargetPlaying = getEffectivePlayback(target);
   const isTargetMuted = Boolean(target?.mutedInfo?.muted);
@@ -182,6 +190,21 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
       keywords: ["focus", "open", "jump", "activate", "tab"],
       enabled: canActOnOpenTab,
       disabledReason: "Select an open tab",
+      showInPalette: true,
+      showInCheatSheet: true,
+    },
+    {
+      id: "copy-url",
+      category: "selected-tab",
+      categoryLabel: CATEGORY_LABELS["selected-tab"],
+      cheatSheetGroup: "selected-tab",
+      title: "Copy Selected Tab URL",
+      subtitle: target?.url || undefined,
+      icon: "copy",
+      shortcut: ["Alt", "C"],
+      keywords: ["copy", "url", "link", "clipboard", "share"],
+      enabled: canCopyUrl,
+      disabledReason: "Select an item with a URL",
       showInPalette: true,
       showInCheatSheet: true,
     },
@@ -376,6 +399,21 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
       keywords: ["closed", "restore", "reopen", "undo", "recent", "dot"],
       enabled: true,
       active: context.viewMode === "recent",
+      showInPalette: true,
+      showInCheatSheet: true,
+    },
+    {
+      id: "open-launcher-search",
+      category: "views-modes",
+      categoryLabel: CATEGORY_LABELS["views-modes"],
+      cheatSheetGroup: "modes",
+      title: "Search Bookmarks",
+      subtitle: "Type @ followed by your query (optional permission)",
+      icon: "search",
+      shortcut: ["@"],
+      keywords: ["bookmarks", "launcher", "at", "saved", "folders"],
+      enabled: context.viewMode === "active",
+      disabledReason: "Available in opened tabs view",
       showInPalette: true,
       showInCheatSheet: true,
     },

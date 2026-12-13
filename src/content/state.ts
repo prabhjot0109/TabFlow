@@ -78,6 +78,15 @@ export interface State {
   webSearch: {
     active: boolean;
   };
+  launcherSearch: {
+    active: boolean;
+    mode: "fallback" | "prefix";
+    query: string;
+    enabled: boolean | null;
+    loading: boolean;
+    requestSeq: number;
+    results: Tab[];
+  };
   shortcutsOpen: boolean;
   shortcutsCommands: ResolvedCommand[];
   shortcutsSelectedIndex: number;
@@ -169,6 +178,17 @@ export const state: State = {
   // Web search mode (entered via Tab)
   webSearch: {
     active: false,
+  },
+
+  // Optional Bookmarks & History launcher search (fallback on 0 matches or '@' prefix)
+  launcherSearch: {
+    active: false,
+    mode: "fallback",
+    query: "",
+    enabled: null,
+    loading: false,
+    requestSeq: 0,
+    results: [],
   },
 
   // Shortcut cheat-sheet popover (?) and command palette mode (>)

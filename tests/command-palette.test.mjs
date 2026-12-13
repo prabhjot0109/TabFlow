@@ -178,6 +178,7 @@ test("getCheatSheetSections covers all power shortcuts across balanced left and 
 
   assert.ok(rightIds.includes("open-command-mode"));
   assert.ok(rightIds.includes("open-history"));
+  assert.ok(rightIds.includes("open-launcher-search"));
   assert.ok(rightIds.includes("toggle-recent"));
   assert.ok(rightIds.includes("open-shortcuts"));
 });
@@ -200,4 +201,35 @@ test("filterPopoverCommands exposes searchable shortcuts and actions while exclu
   const dupMatches = filterPopoverCommands(commands, "duplicate");
   assert.ok(dupMatches.some((cmd) => cmd.id === "duplicate-tab"));
   assert.ok(dupMatches.some((cmd) => cmd.id === "close-duplicates"));
+
+  const copyMatches = filterPopoverCommands(commands, "Alt+C");
+  assert.equal(copyMatches[0]?.id, "copy-url");
+  assert.equal(copyMatches[0]?.enabled, true);
+
+  const recentUrlCommands = buildCommands(
+    makeBaseContext({
+      viewMode: "recent",
+      targetTab: {
+        sessionId: "s1",
+        title: "Closed Tab",
+        url: "https://example.org/page",
+      },
+    }),
+  );
+  const recentCopy = recentUrlCommands.find((cmd) => cmd.id === "copy-url");
+  assert.equal(recentCopy?.enabled, true);
+
+  const webSearchCommands = buildCommands(
+    makeBaseContext({
+      targetTab: {
+        isWebSearch: true,
+        title: "Search Web",
+        url: "https://www.google.com/search?q=test",
+      },
+    }),
+  );
+  assert.equal(
+    webSearchCommands.find((cmd) => cmd.id === "copy-url")?.enabled,
+    false,
+  );
 });

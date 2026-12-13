@@ -10,6 +10,7 @@ import {
   isTabMediaCandidate,
 } from "../input/tab-filter";
 import { syncPanelDensity } from "./panel-layout";
+import { formatRelativeTime } from "../../shared/time";
 
 const DEBUG_LOGGING = false;
 const log = (...args: unknown[]) => {
@@ -122,6 +123,12 @@ TAB_CARD_TEMPLATE.innerHTML = `
       <div class="tab-url" style="display: none;"></div>
     </div>
     <div class="tab-media-controls"></div>
+    <button class="tab-copy-btn" type="button" data-action="copy-url" title="Copy URL (Alt+C)" aria-label="Copy URL">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+      </svg>
+    </button>
     <button class="tab-close-btn" type="button" data-action="close" title="Close tab" aria-label="Close tab">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -206,6 +213,10 @@ const SVG_ARROW_RIGHT_TEMPLATE = createSVGTemplate([
 const SVG_COPY_TEMPLATE = createSVGTemplate([
   { tag: "rect", attrs: { x: "9", y: "9", width: "13", height: "13", rx: "2", ry: "2" } },
   { tag: "path", attrs: { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" } },
+]);
+
+const SVG_CHECK_TEMPLATE = createSVGTemplate([
+  { tag: "polyline", attrs: { points: "20 6 9 17 4 12" } },
 ]);
 
 const SVG_PIN_TEMPLATE = createSVGTemplate([
@@ -369,6 +380,10 @@ export function createCloseIcon(): SVGSVGElement {
   return cloneSVG(SVG_CLOSE_TEMPLATE);
 }
 
+export function createCopyIcon(copied = false): SVGSVGElement {
+  return cloneSVG(copied ? SVG_CHECK_TEMPLATE : SVG_COPY_TEMPLATE);
+}
+
 // Create media control button with DOM API (no innerHTML)
 export function createMediaButton(
   className: string,
@@ -453,7 +468,14 @@ export function renderTabsStandard(tabs: Tab[]) {
   if (tabs.length === 0) {
     const emptyMsg = document.createElement("div");
     emptyMsg.className = "tab-flow-empty";
-    emptyMsg.textContent = "No tabs found";
+    if (state.viewMode === "recent") {
+      const hasQuery = (state.domCache.searchBox?.value?.trim().length || 0) > 0;
+      emptyMsg.textContent = hasQuery
+        ? "No recently closed tabs found"
+        : "No recently closed tabs yet";
+    } else {
+      emptyMsg.textContent = "No tabs found";
+    }
     grid.appendChild(emptyMsg);
     syncOverlayDensity(container, grid, 0);
     applyGridFLIP(grid, captured);
@@ -625,23 +647,32 @@ export function createTabCard(
   if (tab && typeof tab.id === "number") {
     tabCard.dataset.tabId = String(tab.id);
   }
+  const isRecentItem = Boolean(tab?.sessionId || tab?.isRecent);
   if (tab?.sessionId) {
     tabCard.dataset.sessionId = tab.sessionId;
+  }
+  if (isRecentItem) {
     tabCard.dataset.recent = "1";
   }
   if (tab?.isWebSearch) {
     tabCard.dataset.webSearch = "1";
     tabCard.dataset.searchQuery = tab.searchQuery;
   }
+  if (tab?.source && tab.url) {
+    tabCard.dataset.launcherSource = tab.source;
+    tabCard.dataset.externalUrl = tab.url;
+  }
   tabCard.dataset.tabIndex = String(index);
 
   const isOtherWindow =
-    !tab.sessionId &&
+    !isRecentItem &&
     !tab.isWebSearch &&
+    !tab.source &&
     isCrossWindowTab(tab, state.currentWindowId);
   const showWindowBadge =
-    !tab.sessionId &&
+    !isRecentItem &&
     !tab.isWebSearch &&
+    !tab.source &&
     state.windows.length > 1 &&
     typeof tab.windowId === "number";
   const windowBadgeText = showWindowBadge
@@ -674,7 +705,8 @@ export function createTabCard(
   classList.add(hasValidScreenshot ? "has-screenshot" : "has-favicon");
   if (index === state.selectedIndex) classList.add("selected");
   if (tab.pinned) classList.add("pinned");
-  if (tab.sessionId) classList.add("recent-item");
+  if (isRecentItem) classList.add("recent-item");
+  if (tab.source) classList.add("launcher-item");
   if (markCurrent && tab.active) classList.add("current-tab");
   if (isOtherWindow) {
     classList.add("other-window");
@@ -704,6 +736,7 @@ export function createTabCard(
   const mediaControls = tabCard.querySelector(
     ".tab-media-controls"
   ) as HTMLElement;
+  const copyBtn = tabCard.querySelector(".tab-copy-btn") as HTMLButtonElement;
   const closeBtn = tabCard.querySelector(".tab-close-btn") as HTMLButtonElement;
 
   // Set title
@@ -711,7 +744,7 @@ export function createTabCard(
   titleEl.title = tabTitle;
 
   // Thumbnail content
-  if (tab.sessionId || !hasValidScreenshot) {
+  if (isRecentItem || !hasValidScreenshot) {
     // Show favicon tile
     const faviconTile = createFaviconTile(tab);
     thumbnail.appendChild(faviconTile);
@@ -800,8 +833,53 @@ export function createTabCard(
     header.appendChild(badge);
   }
 
+  // Recently closed time / window badge
+  if (isRecentItem) {
+    const header = tabCard.querySelector(".tab-header") as HTMLElement;
+    if (tab.sessionKind === "window") {
+      const winBadge = document.createElement("span");
+      winBadge.className = "recent-window-badge";
+      winBadge.textContent = "Window";
+      header.appendChild(winBadge);
+    }
+    const relTime = formatRelativeTime(tab.closedAt);
+    if (relTime) {
+      const timeBadge = document.createElement("span");
+      timeBadge.className = "recent-time-badge";
+      timeBadge.textContent = relTime;
+      header.appendChild(timeBadge);
+    }
+  }
+
+  // Bookmark source & folder badges
+  if (tab.source) {
+    const header = tabCard.querySelector(".tab-header") as HTMLElement;
+    if (tab.folderPath) {
+      const folderBadge = document.createElement("span");
+      folderBadge.className = "launcher-folder-badge";
+      folderBadge.textContent = tab.folderPath;
+      folderBadge.title = tab.folderPath;
+      header.appendChild(folderBadge);
+    }
+    const sourceBadge = document.createElement("span");
+    sourceBadge.className = `launcher-source-badge ${tab.source}`;
+    sourceBadge.textContent = "Bookmark";
+    header.appendChild(sourceBadge);
+  }
+
+  // Copy button - available for any card with a real URL when card controls are enabled
+  if (showControls && !tab.isWebSearch && tabUrl) {
+    copyBtn.dataset.url = tabUrl;
+    copyBtn.dataset.tabIndex = String(index);
+    if (typeof tab.id === "number") {
+      copyBtn.dataset.tabId = String(tab.id);
+    }
+  } else {
+    copyBtn.style.display = "none";
+  }
+
   // Media controls - only shown for tabs containing media/audio
-  if (showControls && !tab.sessionId && !tab.isWebSearch) {
+  if (showControls && !isRecentItem && !tab.isWebSearch && !tab.source) {
     const isPlaying = getEffectivePlaybackState(tab);
     const isAudible = Boolean(tab.audible);
     const isMuted = Boolean(tab.mutedInfo?.muted);
@@ -1434,8 +1512,58 @@ interface AnimatedHTMLElement extends HTMLElement {
 function getCardKey(card: HTMLElement): string | null {
   if (card.dataset.tabId) return `tab-${card.dataset.tabId}`;
   if (card.dataset.sessionId) return `session-${card.dataset.sessionId}`;
+  if (card.dataset.recent === "1") {
+    return `recent-${card.dataset.tabIndex || ""}`;
+  }
   if (card.dataset.webSearch === "1") return `search-${card.dataset.searchQuery}`;
+  if (card.dataset.launcherSource && card.dataset.externalUrl) {
+    return `launcher-${card.dataset.launcherSource}-${card.dataset.externalUrl}`;
+  }
   return null;
+}
+
+export function renderLauncherEmptyState(options: {
+  title: string;
+  hint?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}): void {
+  const grid = state.domCache.grid;
+  const container = state.domCache.container;
+  if (!grid) return;
+
+  detachVirtualScroll(grid);
+  lastVirtualTabsRef = null;
+  grid.textContent = "";
+  grid.classList.remove("virtual-list", "command-mode");
+  grid.style.minHeight = "";
+
+  const empty = document.createElement("div");
+  empty.className = "tab-flow-empty launcher-empty-state";
+
+  const titleEl = document.createElement("div");
+  titleEl.className = "launcher-empty-title";
+  titleEl.textContent = options.title;
+  empty.appendChild(titleEl);
+
+  if (options.hint) {
+    const hintEl = document.createElement("div");
+    hintEl.className = "launcher-empty-hint";
+    hintEl.textContent = options.hint;
+    empty.appendChild(hintEl);
+  }
+
+  if (options.actionLabel && options.onAction) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "launcher-enable-btn";
+    btn.textContent = options.actionLabel;
+    btn.addEventListener("click", options.onAction);
+    empty.appendChild(btn);
+  }
+
+  grid.appendChild(empty);
+  syncOverlayDensity(container, grid, 0);
 }
 
 interface CapturedGridState {
