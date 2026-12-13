@@ -1591,6 +1591,7 @@ kbd:hover {
   background: transparent !important;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(184px, 1fr));
+  scroll-behavior: auto;
 }
 
 /* Grid view - show thumbnails */
@@ -1725,6 +1726,7 @@ kbd:hover {
   position: relative;
   min-height: 0;
   padding: 0;
+  scroll-behavior: auto;
 }
 
 .tab-flow-grid.virtual-list .virtual-list-spacer {
@@ -1739,7 +1741,6 @@ kbd:hover {
   width: auto;
   height: 48px;
   contain: layout style paint;
-  will-change: transform;
 }
 
 /* FLIP Transition & Entry/Exit Animations */

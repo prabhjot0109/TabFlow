@@ -4,6 +4,9 @@ import {
   showQuickSwitch,
   closeQuickSwitch,
   advanceQuickSwitchSelection,
+  commitPendingQuickSwitchIfScheduled,
+  installQuickSwitchAltTracking,
+  noteQuickSwitchInvocationStarting,
 } from "./ui/overlay";
 import { selectNext } from "./input/keyboard";
 import { enforceSingleSelection } from "./ui/rendering";
@@ -129,7 +132,11 @@ function scheduleInitialMediaDetection() {
 // ============================================================================
 const closeAnyOverlayIfOpen = () => {
   if (state.isOverlayVisible) closeOverlay();
-  if (state.isQuickSwitchVisible) closeQuickSwitch();
+  if (state.isQuickSwitchVisible) {
+    if (!commitPendingQuickSwitchIfScheduled()) {
+      closeQuickSwitch();
+    }
+  }
 };
 
 const handleExtensionMessage = (
@@ -152,18 +159,21 @@ const handleExtensionMessage = (
     // Quick switch (Alt+Q) - Alt+Tab style without search bar
     if (state.isQuickSwitchVisible) {
       // Cycle to next tab
-      advanceQuickSwitchSelection(1);
+      advanceQuickSwitchSelection(1, { fromShortcutCycle: true });
       sendResponse({ success: true, advanced: true });
       return true;
     }
-    showQuickSwitch(request.tabs, request.activeTabId, request.groups);
+    showQuickSwitch(request.tabs, request.activeTabId, request.groups, {
+      invokedViaAltShortcut: request.invokedViaAltShortcut,
+    });
     sendResponse({ success: true });
   } else if (request.action === "quickSwitchCycleIfOpen") {
     if (!state.isQuickSwitchVisible) {
+      noteQuickSwitchInvocationStarting();
       sendResponse({ success: true, advanced: false });
       return true;
     }
-    advanceQuickSwitchSelection(1);
+    advanceQuickSwitchSelection(1, { fromShortcutCycle: true });
     sendResponse({ success: true, advanced: true });
     return true;
   } else if (request.action === "toggleTabMediaPlayback") {
@@ -183,6 +193,7 @@ const handleExtensionMessage = (
 };
 
 function initializeContentScript() {
+  installQuickSwitchAltTracking();
   setupMediaEventListeners();
 
   // Check on load (deferred for lower overhead)

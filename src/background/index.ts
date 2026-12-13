@@ -14,7 +14,13 @@ import {
   buildFlowPayload,
   buildQuickSwitchPayload,
 } from "./services/tab-data";
-import { handleMessage, sendMessageWithRetry } from "./handlers/messages";
+import {
+  armOrCycleQuickSwitch,
+  handleMessage,
+  isQuickSwitchAltCommand,
+  sendMessageWithRetry,
+  type QuickSwitchArmResult,
+} from "./handlers/messages";
 import { getCenteredPopupBounds } from "../shared/panel";
 import {
   hasBroadHostAccessSync,
@@ -126,6 +132,7 @@ async function openQuickSwitchPopup(
   tabsData: Tab[],
   groupsData: Group[],
   activeTabId: number,
+  invokedViaAltShortcut = true,
 ): Promise<void> {
   try {
     // Check if popup already exists and is still open
@@ -161,6 +168,7 @@ async function openQuickSwitchPopup(
         tabs: tabsData,
         groups: groupsData,
         activeTabId: activeTabId,
+        invokedViaAltShortcut,
       },
     });
 
@@ -195,19 +203,6 @@ async function openQuickSwitchPopup(
     log("[POPUP] Quick Switch popup window created");
   } catch (error) {
     console.error("[POPUP] Failed to create Quick Switch popup:", error);
-  }
-}
-
-async function tryCycleOpenQuickSwitchOverlay(tabId: number): Promise<boolean> {
-  try {
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 80));
-    const response = await Promise.race([
-      chrome.tabs.sendMessage(tabId, { action: "quickSwitchCycleIfOpen" }),
-      timeout,
-    ]);
-    return !!(response as { advanced?: boolean } | null)?.advanced;
-  } catch {
-    return false;
   }
 }
 
@@ -449,11 +444,11 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onInstalled) {
 }
 
 if (typeof chrome !== "undefined" && chrome.commands) {
-  chrome.commands.onCommand.addListener((command) => {
+  chrome.commands.onCommand.addListener((command, tab) => {
     if (command === "show-tab-flow" || command === "cycle-next-tab") {
       handleShowTabFlow();
     } else if (command === "quick-switch") {
-      handleQuickSwitch();
+      handleQuickSwitch(tab);
     }
   });
 }
@@ -561,7 +556,7 @@ async function handleShowTabFlow(): Promise<void> {
 }
 
 // Handle Quick Switch (Alt+Q) - Alt+Tab style switching without search
-async function handleQuickSwitch(): Promise<void> {
+async function handleQuickSwitch(commandTab?: chrome.tabs.Tab): Promise<void> {
   beginInvocation();
 
   // FAST PATH: If Quick Switch popup already exists, cycle selection and return
@@ -574,11 +569,11 @@ async function handleQuickSwitch(): Promise<void> {
           focused: true,
         });
         // Cycle to next tab
-        console.log("[QUICK SWITCH] Popup exists, sending cycle message");
+        log("[QUICK SWITCH] Popup exists, sending cycle message");
         try {
           chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
         } catch (err) {
-          console.log("[QUICK SWITCH] Message send error:", err);
+          log("[QUICK SWITCH] Message send error:", err);
         }
         return;
       }
@@ -588,47 +583,70 @@ async function handleQuickSwitch(): Promise<void> {
     }
   }
 
+  const quickSwitchPopupPrefix = chrome.runtime
+    .getURL("src/quick-switch/index.html")
+    .split("?")[0];
+
   // FAST PATH: If currently focused on quick switch popup, cycle and return.
   try {
-    const currentWindow = await chrome.windows.getCurrent();
-    const QuickSwitchUrl = chrome.runtime.getURL("src/quick-switch/index.html");
-    const [currentActiveTab] = await chrome.tabs.query({
-      active: true,
-      windowId: currentWindow.id,
-    });
+    if (commandTab?.url?.startsWith(quickSwitchPopupPrefix)) {
+      const win =
+        typeof commandTab.windowId === "number"
+          ? await chrome.windows.get(commandTab.windowId).catch(() => null)
+          : null;
+      if (win?.type === "popup") {
+        log("[QUICK SWITCH] Inside popup, sending cycle message");
+        chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
+        return;
+      }
+    } else if (!commandTab) {
+      const currentWindow = await chrome.windows.getCurrent();
+      const [currentActiveTab] = await chrome.tabs.query({
+        active: true,
+        windowId: currentWindow.id,
+      });
 
-    if (
-      currentWindow?.type === "popup" &&
-      currentActiveTab?.url?.startsWith(QuickSwitchUrl.split("?")[0])
-    ) {
-      // We're in the quick switch popup, just cycle
-      console.log("[QUICK SWITCH] Inside popup, sending cycle message");
-      chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
-      return;
+      if (
+        currentWindow?.type === "popup" &&
+        currentActiveTab?.url?.startsWith(quickSwitchPopupPrefix)
+      ) {
+        log("[QUICK SWITCH] Inside popup, sending cycle message");
+        chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
+        return;
+      }
     }
   } catch {
     // Ignore detection errors and proceed with normal flow
   }
 
   try {
-    const currentWindow = await chrome.windows.getCurrent();
+    let activeTab = commandTab;
+    let targetWindowId =
+      typeof commandTab?.windowId === "number" ? commandTab.windowId : undefined;
 
-    // Resolve active tab first for cheap cycle checks.
-    const [activeTab] = await chrome.tabs.query({
-      active: true,
-      windowId: currentWindow.id,
-    });
+    if (!activeTab || typeof activeTab.id !== "number" || typeof targetWindowId !== "number") {
+      const currentWindow = await chrome.windows.getCurrent();
+      targetWindowId = currentWindow.id;
+      const [queriedTab] = await chrome.tabs.query({
+        active: true,
+        windowId: targetWindowId,
+      });
+      activeTab = queriedTab;
+    }
 
     if (!activeTab || typeof activeTab.id !== "number") {
       console.warn("[QUICK SWITCH] No active tab found");
       return;
     }
 
-    // FAST PATH: If quick switch overlay is already open in page, cycle without
-    // rebuilding tab data.
-    if (screenshot.isTabCapturable(activeTab)) {
-      const cycled = await tryCycleOpenQuickSwitchOverlay(activeTab.id);
-      if (cycled) {
+    const capturable = screenshot.isTabCapturable(activeTab);
+    let armResult: QuickSwitchArmResult = "uninjectable";
+
+    // FAST PATH: Cycle if already open, or inject/arm Alt tracking immediately
+    // before screenshot capture so a quick Alt release isn't missed.
+    if (capturable) {
+      armResult = await armOrCycleQuickSwitch(activeTab.id);
+      if (armResult === "cycled") {
         return;
       }
     }
@@ -636,25 +654,31 @@ async function handleQuickSwitch(): Promise<void> {
     // The command invocation grants activeTab for this tab, so refresh its
     // preview now — awaited and taken before the overlay is drawn so the
     // overlay isn't captured. Returns instantly when the cache is fresh.
-    if (screenshot.isTabCapturable(activeTab)) {
-      await captureInvokedTab(activeTab);
-    }
+    const [invokedViaAltShortcut] = await Promise.all([
+      isQuickSwitchAltCommand(),
+      capturable ? captureInvokedTab(activeTab) : Promise.resolve(),
+    ]);
 
-    if (typeof currentWindow.id !== "number") {
+    if (typeof targetWindowId !== "number") {
       console.warn("[QUICK SWITCH] No current window ID found");
       return;
     }
 
     const { tabs: tabsData, groups: groupsData } = await buildQuickSwitchPayload(
-      currentWindow.id,
+      targetWindowId,
       screenshotCache,
     );
 
-    // For protected pages, open popup window fallback that runs the same
-    // quick-switch overlay behavior as injected pages.
-    if (!screenshot.isTabCapturable(activeTab)) {
-      console.log("[QUICK SWITCH] Protected page, opening popup window");
-      await openQuickSwitchPopup(tabsData, groupsData, activeTab.id);
+    // For protected or unscriptable pages, open popup window fallback that runs
+    // the same quick-switch overlay behavior as injected pages.
+    if (!capturable || armResult === "uninjectable") {
+      log("[QUICK SWITCH] Opening popup window fallback");
+      await openQuickSwitchPopup(
+        tabsData,
+        groupsData,
+        activeTab.id,
+        invokedViaAltShortcut,
+      );
       return;
     }
 
@@ -665,6 +689,7 @@ async function handleQuickSwitch(): Promise<void> {
         tabs: tabsData,
         groups: groupsData,
         activeTabId: activeTab.id,
+        invokedViaAltShortcut,
       });
     } catch (error) {
       console.error("[ERROR] Failed to send Quick Switch message:", error);
@@ -674,7 +699,12 @@ async function handleQuickSwitch(): Promise<void> {
       console.warn(
         "[INJECT] Content script unavailable. Falling back to popup window.",
       );
-      await openQuickSwitchPopup(tabsData, groupsData, activeTab.id);
+      await openQuickSwitchPopup(
+        tabsData,
+        groupsData,
+        activeTab.id,
+        invokedViaAltShortcut,
+      );
       return;
     }
 

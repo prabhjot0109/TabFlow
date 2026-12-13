@@ -103,7 +103,7 @@ function hostnameOf(url: string): string {
 // ============================================================================
 const TAB_CARD_TEMPLATE = document.createElement("template");
 TAB_CARD_TEMPLATE.innerHTML = `
-  <div class="tab-card" role="option" tabindex="-1" style="transform: translate3d(0, 0, 0);">
+  <div class="tab-card" role="option" tabindex="-1">
     <div class="tab-thumbnail"></div>
     <div class="tab-info">
       <div class="tab-header">

@@ -51,33 +51,32 @@ export function unlockPageInteraction() {
   state.pageLock = null;
 }
 
-// Blur all focusable elements on the page to prevent they from receiving input
+// Blur the currently focused page element (if any) before focusing our UI.
 export function blurPageElements() {
   try {
-    // Blur the currently focused element if it's not our extension
+    const active = document.activeElement;
     if (
-      document.activeElement &&
-      document.activeElement !== document.body &&
-      document.activeElement !== state.host
+      !active ||
+      active === document.body ||
+      active === state.host
     ) {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement) {
-        active.blur();
-      }
+      return;
     }
 
-    // Also try to blur any iframes' active elements
-    const iframes = document.querySelectorAll("iframe");
-    iframes.forEach((iframe) => {
+    if (active instanceof HTMLIFrameElement) {
       try {
-        const iframeActive = iframe.contentDocument?.activeElement;
+        const iframeActive = active.contentDocument?.activeElement;
         if (iframeActive instanceof HTMLElement) {
           iframeActive.blur();
         }
       } catch {
         // Cross-origin iframe, can't access
       }
-    });
+    }
+
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
   } catch (error) {
     console.debug("[Tab Flow] Error blurring page elements:", error);
   }

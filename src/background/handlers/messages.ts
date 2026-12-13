@@ -11,6 +11,7 @@ import {
   buildFlowPayload,
   buildQuickSwitchPayload,
 } from "../services/tab-data";
+import { shortcutUsesAlt } from "../../content/input/quick-switch-alt";
 
 // Import content script via CRXJS special query to get output filename
 import contentScriptPath from "../../content/index.ts?script";
@@ -514,11 +515,13 @@ export async function handleMessage(
             targetWindowId,
             screenshotCache,
           );
+          const invokedViaAltShortcut = await isQuickSwitchAltCommand();
 
           sendResponse({
             success: true,
             tabs: tabsData,
             groups: groupsData,
+            invokedViaAltShortcut,
           });
         } catch (error: unknown) {
           console.error("[ERROR] Failed to get tabs for Quick Switch:", error);
@@ -678,6 +681,65 @@ async function sendMessageWithRetryResponse<T>(
       }
     }
     throw err;
+  }
+}
+
+export async function isQuickSwitchAltCommand(): Promise<boolean> {
+  try {
+    if (typeof chrome === "undefined" || !chrome.commands?.getAll) {
+      return true;
+    }
+    const commands = await chrome.commands.getAll();
+    const quickSwitchCmd = commands.find((cmd) => cmd.name === "quick-switch");
+    return shortcutUsesAlt(quickSwitchCmd?.shortcut);
+  } catch {
+    return true;
+  }
+}
+
+export type QuickSwitchArmResult =
+  | "cycled"
+  | "armed"
+  | "uninjectable"
+  | "unknown";
+
+export async function armOrCycleQuickSwitch(
+  tabId: number,
+): Promise<QuickSwitchArmResult> {
+  try {
+    const response = await new Promise<
+      { advanced?: boolean } | "timeout" | null
+    >((resolve, reject) => {
+      const timer = setTimeout(() => resolve("timeout"), 80);
+      chrome.tabs
+        .sendMessage(tabId, { action: "quickSwitchCycleIfOpen" })
+        .then((res) => {
+          clearTimeout(timer);
+          resolve(res as { advanced?: boolean } | null);
+        })
+        .catch((err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+    });
+
+    if (response === "timeout") {
+      return "unknown";
+    }
+    if (response?.advanced) {
+      return "cycled";
+    }
+    return "armed";
+  } catch (err: unknown) {
+    if (isMissingConnectionError(err)) {
+      try {
+        const injected = await tryInjectContentScript(tabId);
+        return injected ? "armed" : "uninjectable";
+      } catch {
+        return "uninjectable";
+      }
+    }
+    return "unknown";
   }
 }
 

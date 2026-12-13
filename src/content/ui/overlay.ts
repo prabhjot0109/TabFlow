@@ -22,6 +22,18 @@ import {
 } from "./rendering";
 import { releaseTabPayloadState } from "../memory";
 import * as focus from "../input/focus";
+import {
+  QUICK_SWITCH_UNTRACKED_ALT_COMMIT_MS,
+  QUICK_SWITCH_UNTRACKED_ALT_CYCLE_COMMIT_MS,
+  isAltKeyEvent,
+  shouldCommitBecauseAltReleasedBeforeShow,
+  shouldCommitOnQuickSwitchKeyDown,
+  shouldCommitOnQuickSwitchKeyUp,
+  shouldCommitOnQuickSwitchPointer,
+  shouldObserveAltDownFromKeyEvent,
+  shouldObserveAltUpFromKeyUp,
+  shouldStartUntrackedAltAutoCommit,
+} from "../input/quick-switch-alt";
 
 const DEBUG_LOGGING = false;
 const log = (...args: unknown[]) => {
@@ -695,6 +707,152 @@ let quickSwitchLastSelectedIndex = -1;
 // This prevents premature switches when Alt is released during initial render.
 let quickSwitchReadyTime = 0;
 const QUICK_SWITCH_MIN_DISPLAY_MS = 100;
+let quickSwitchAltTrackingInstalled = false;
+let quickSwitchAltHeld = false;
+let quickSwitchSawAltModifier = false;
+let quickSwitchAltReleasedBeforeShow = false;
+let quickSwitchAltReleasedAt = 0;
+let quickSwitchCommitTimer: ReturnType<typeof setTimeout> | null = null;
+let quickSwitchCommitScheduled = false;
+let quickSwitchUntrackedAltTimer: ReturnType<typeof setTimeout> | null = null;
+let quickSwitchInvokedViaAlt = true;
+let quickSwitchRenderFrame: number | null = null;
+let quickSwitchCloseHandler: ((commitPromise?: Promise<void>) => void) | null =
+  null;
+
+export function setQuickSwitchCloseHandler(
+  handler: ((commitPromise?: Promise<void>) => void) | null,
+) {
+  quickSwitchCloseHandler = handler;
+}
+
+export function noteQuickSwitchInvocationStarting() {
+  // Clear any unrelated earlier Alt release (e.g. Alt+Left or Alt+Tab) before
+  // this Quick Switch invocation opens, so only a release during open counts.
+  quickSwitchAltReleasedBeforeShow = false;
+  quickSwitchAltReleasedAt = 0;
+}
+
+function clearQuickSwitchUntrackedAltTimer() {
+  if (quickSwitchUntrackedAltTimer) {
+    clearTimeout(quickSwitchUntrackedAltTimer);
+    quickSwitchUntrackedAltTimer = null;
+  }
+}
+
+function scheduleQuickSwitchUntrackedAltCommit(delayMs: number) {
+  clearQuickSwitchUntrackedAltTimer();
+  if (
+    !state.isQuickSwitchVisible ||
+    !quickSwitchInvokedViaAlt ||
+    quickSwitchAltHeld
+  ) {
+    return;
+  }
+
+  quickSwitchUntrackedAltTimer = setTimeout(() => {
+    quickSwitchUntrackedAltTimer = null;
+    if (state.isQuickSwitchVisible && !quickSwitchAltHeld) {
+      scheduleQuickSwitchCommit();
+    }
+  }, delayMs);
+}
+
+function noteQuickSwitchAltDown() {
+  quickSwitchAltHeld = true;
+  quickSwitchSawAltModifier = true;
+  quickSwitchAltReleasedBeforeShow = false;
+  clearQuickSwitchUntrackedAltTimer();
+}
+
+function noteQuickSwitchAltUp() {
+  quickSwitchAltHeld = false;
+  quickSwitchAltReleasedAt = Date.now();
+  if (!state.isQuickSwitchVisible) {
+    quickSwitchAltReleasedBeforeShow = true;
+  }
+}
+
+function handleQuickSwitchAltTrackDown(e: KeyboardEvent) {
+  if (shouldObserveAltDownFromKeyEvent(e)) {
+    noteQuickSwitchAltDown();
+  } else if (quickSwitchAltHeld && e.altKey === false) {
+    noteQuickSwitchAltUp();
+  }
+}
+
+function handleQuickSwitchAltTrackUp(e: KeyboardEvent) {
+  if (shouldObserveAltUpFromKeyUp(e, quickSwitchAltHeld)) {
+    noteQuickSwitchAltUp();
+  } else if (e.altKey === true) {
+    noteQuickSwitchAltDown();
+  }
+}
+
+function handleQuickSwitchAltTrackBlur() {
+  if (!state.isQuickSwitchVisible) {
+    quickSwitchAltHeld = false;
+  }
+}
+
+function handleQuickSwitchAltTrackVisibility() {
+  if (document.hidden && !state.isQuickSwitchVisible) {
+    quickSwitchAltHeld = false;
+  }
+}
+
+export function installQuickSwitchAltTracking() {
+  if (quickSwitchAltTrackingInstalled) return;
+  quickSwitchAltTrackingInstalled = true;
+  window.addEventListener("keydown", handleQuickSwitchAltTrackDown, true);
+  window.addEventListener("keyup", handleQuickSwitchAltTrackUp, true);
+  window.addEventListener("blur", handleQuickSwitchAltTrackBlur, true);
+  document.addEventListener(
+    "visibilitychange",
+    handleQuickSwitchAltTrackVisibility,
+    true,
+  );
+}
+
+function clearQuickSwitchCommitTimer() {
+  if (quickSwitchCommitTimer) {
+    clearTimeout(quickSwitchCommitTimer);
+    quickSwitchCommitTimer = null;
+  }
+  quickSwitchCommitScheduled = false;
+}
+
+function scheduleQuickSwitchCommit() {
+  if (!state.isQuickSwitchVisible || quickSwitchCommitScheduled) return;
+  clearQuickSwitchUntrackedAltTimer();
+
+  const elapsed = Date.now() - quickSwitchReadyTime;
+  if (elapsed < QUICK_SWITCH_MIN_DISPLAY_MS) {
+    quickSwitchCommitScheduled = true;
+    quickSwitchCommitTimer = setTimeout(() => {
+      quickSwitchCommitTimer = null;
+      quickSwitchCommitScheduled = false;
+      if (state.isQuickSwitchVisible) {
+        switchToQuickSwitchSelected();
+      }
+    }, QUICK_SWITCH_MIN_DISPLAY_MS - elapsed);
+    return;
+  }
+
+  switchToQuickSwitchSelected();
+}
+
+function handleQuickSwitchPointerMove(e: PointerEvent) {
+  if (!state.isQuickSwitchVisible) return;
+
+  if (e.altKey) {
+    noteQuickSwitchAltDown();
+    return;
+  }
+  if (shouldCommitOnQuickSwitchPointer(e, quickSwitchSawAltModifier)) {
+    scheduleQuickSwitchCommit();
+  }
+}
 
 // Load quick switch view mode from chrome.storage once on script initialization
 try {
@@ -908,7 +1066,15 @@ function createQuickSwitchOverlay() {
     renderQuickSwitchTabs(state.quickSwitchTabs);
   });
 
-  // Click backdrop to close
+  // Click card (event delegation) or backdrop to close
+  grid.addEventListener("click", (e) => {
+    const card = (e.target as HTMLElement).closest(".tab-card") as HTMLElement | null;
+    if (!card) return;
+    const tabId = Number(card.dataset.tabId);
+    if (Number.isFinite(tabId) && tabId > 0) {
+      commitQuickSwitchTab(tabId);
+    }
+  });
   backdrop.addEventListener("click", closeQuickSwitch);
 
   // Store references
@@ -918,41 +1084,72 @@ function createQuickSwitchOverlay() {
   shadowRoot.appendChild(overlay);
 }
 
-function renderQuickSwitchTabs(tabs: Tab[]) {
-  if (!quickSwitchGrid) return;
+const QUICK_SWITCH_INITIAL_BATCH = 36;
+const QUICK_SWITCH_CHUNK_SIZE = 40;
 
-  const grid = quickSwitchGrid;
-  grid.textContent = "";
-  quickSwitchCards = [];
-  quickSwitchLastSelectedIndex = -1;
+function cancelQuickSwitchRenderFrame() {
+  if (quickSwitchRenderFrame !== null) {
+    cancelAnimationFrame(quickSwitchRenderFrame);
+    quickSwitchRenderFrame = null;
+  }
+}
+
+function appendQuickSwitchCardRange(
+  tabs: Tab[],
+  startIndex: number,
+  endIndex: number,
+): void {
+  if (!quickSwitchGrid || startIndex >= endIndex) return;
+
   const fragment = document.createDocumentFragment();
+  const listView = cachedQuickSwitchViewMode === "list";
 
-  tabs.forEach((tab, index) => {
+  for (let index = startIndex; index < endIndex; index++) {
+    const tab = tabs[index];
     // Same card builder the main overlay uses. These two used to be separate
     // ~150-line implementations that drifted apart — the favicons in this grid
     // were fixed once already because of it.
     const card = createTabCard(tab, index, {
-      // Quick Switch owns its own grid, so list mode cannot be inferred from
-      // the main overlay's.
-      listView: cachedQuickSwitchViewMode === "list",
-      // Commit-on-release gesture: no per-card close or media buttons.
+      listView,
       showControls: false,
       markCurrent: true,
       urlDisplay: "hostname",
     });
 
-    card.addEventListener("click", () => {
-      if (tab.id) {
-        chrome.runtime.sendMessage({ action: "switchToTab", tabId: tab.id });
-        closeQuickSwitch();
-      }
-    });
-
     fragment.appendChild(card);
     quickSwitchCards.push(card);
-  });
+  }
 
-  grid.appendChild(fragment);
+  quickSwitchGrid.appendChild(fragment);
+}
+
+function ensureQuickSwitchCardsRenderedUpTo(targetIndex: number): void {
+  const tabs = state.quickSwitchTabs;
+  if (!quickSwitchGrid || !tabs || quickSwitchCards.length >= tabs.length) return;
+  if (targetIndex < quickSwitchCards.length) return;
+
+  const targetEnd = Math.min(tabs.length, targetIndex + 1);
+  appendQuickSwitchCardRange(tabs, quickSwitchCards.length, targetEnd);
+  if (quickSwitchCards.length >= tabs.length) {
+    cancelQuickSwitchRenderFrame();
+  }
+}
+
+function renderQuickSwitchTabs(tabs: Tab[]) {
+  if (!quickSwitchGrid) return;
+
+  cancelQuickSwitchRenderFrame();
+  const grid = quickSwitchGrid;
+  grid.textContent = "";
+  quickSwitchCards = [];
+  quickSwitchLastSelectedIndex = -1;
+
+  const initialCount = Math.min(
+    tabs.length,
+    Math.max(QUICK_SWITCH_INITIAL_BATCH, state.selectedIndex + 12),
+  );
+  appendQuickSwitchCardRange(tabs, 0, initialCount);
+
   syncPanelDensity(
     grid.closest(".tab-flow-container") as HTMLElement | null,
     grid,
@@ -960,9 +1157,29 @@ function renderQuickSwitchTabs(tabs: Tab[]) {
   );
   setupIntersectionObserver(grid);
   updateQuickSwitchSelection(true);
+
+  if (initialCount < tabs.length) {
+    const scheduleNextChunk = () => {
+      quickSwitchRenderFrame = requestAnimationFrame(() => {
+        quickSwitchRenderFrame = null;
+        if (!state.isQuickSwitchVisible || state.quickSwitchTabs !== tabs) {
+          return;
+        }
+        const start = quickSwitchCards.length;
+        if (start >= tabs.length) return;
+        const end = Math.min(tabs.length, start + QUICK_SWITCH_CHUNK_SIZE);
+        appendQuickSwitchCardRange(tabs, start, end);
+        if (end < tabs.length) {
+          scheduleNextChunk();
+        }
+      });
+    };
+    scheduleNextChunk();
+  }
 }
 
 function clearQuickSwitchRenderedTabs() {
+  cancelQuickSwitchRenderFrame();
   if (quickSwitchGrid) {
     quickSwitchGrid.textContent = "";
   }
@@ -978,9 +1195,12 @@ function applyQuickSwitchSelection(index: number, selected: boolean) {
 }
 
 export function updateQuickSwitchSelection(forceRefresh = false) {
-  if (!quickSwitchGrid || quickSwitchCards.length === 0) return;
+  if (!quickSwitchGrid) return;
 
   const selectedIndex = state.selectedIndex;
+  ensureQuickSwitchCardsRenderedUpTo(selectedIndex);
+  if (quickSwitchCards.length === 0) return;
+
   if (selectedIndex < 0 || selectedIndex >= quickSwitchCards.length) return;
 
   if (forceRefresh) {
@@ -999,12 +1219,21 @@ export function updateQuickSwitchSelection(forceRefresh = false) {
   quickSwitchLastSelectedIndex = selectedIndex;
 }
 
-export function advanceQuickSwitchSelection(step: number) {
+export function advanceQuickSwitchSelection(
+  step: number,
+  options: { fromShortcutCycle?: boolean } = {},
+) {
   if (!state.quickSwitchTabs || state.quickSwitchTabs.length === 0) return;
 
   const total = state.quickSwitchTabs.length;
   state.selectedIndex = (state.selectedIndex + step + total) % total;
   updateQuickSwitchSelection();
+
+  if (options.fromShortcutCycle && quickSwitchUntrackedAltTimer !== null) {
+    scheduleQuickSwitchUntrackedAltCommit(
+      QUICK_SWITCH_UNTRACKED_ALT_CYCLE_COMMIT_MS,
+    );
+  }
 }
 
 export function advanceQuickSwitchSelectionDown() {
@@ -1056,7 +1285,7 @@ function getQuickSwitchColumnCount(): number {
   );
 }
 
-export function closeQuickSwitch() {
+function closeQuickSwitchInternal(commitPromise?: Promise<void>) {
   if (!state.isQuickSwitchVisible) return;
 
   state.isQuickSwitchVisible = false;
@@ -1070,6 +1299,12 @@ export function closeQuickSwitch() {
   clearQuickSwitchRenderedTabs();
   releaseTabPayloadState(state);
   quickSwitchReadyTime = 0;
+  quickSwitchAltHeld = false;
+  quickSwitchSawAltModifier = false;
+  quickSwitchAltReleasedBeforeShow = false;
+  quickSwitchInvokedViaAlt = true;
+  clearQuickSwitchCommitTimer();
+  clearQuickSwitchUntrackedAltTimer();
 
   if (quickSwitchOverlay) {
     hideOverlayFromTopLayer(quickSwitchOverlay);
@@ -1078,12 +1313,35 @@ export function closeQuickSwitch() {
   // Remove keyboard listeners
   window.removeEventListener("keydown", handleQuickSwitchKeyDown, true);
   window.removeEventListener("keyup", handleQuickSwitchKeyUp, true);
-  document.removeEventListener("keydown", handleQuickSwitchKeyDown, true);
-  document.removeEventListener("keyup", handleQuickSwitchKeyUp, true);
+  window.removeEventListener("pointermove", handleQuickSwitchPointerMove, true);
+
+  quickSwitchCloseHandler?.(commitPromise);
 }
+
+export function closeQuickSwitch() {
+  closeQuickSwitchInternal();
+}
+
+const QUICK_SWITCH_ARROW_HANDLERS: Record<string, () => void> = {
+  ArrowDown: advanceQuickSwitchSelectionDown,
+  ArrowUp: advanceQuickSwitchSelectionUp,
+  ArrowRight: () => advanceQuickSwitchSelection(1),
+  ArrowLeft: () => advanceQuickSwitchSelection(-1),
+};
 
 function handleQuickSwitchKeyDown(e: KeyboardEvent) {
   if (!state.isQuickSwitchVisible) return;
+
+  if (shouldObserveAltDownFromKeyEvent(e)) {
+    noteQuickSwitchAltDown();
+  } else if (shouldCommitOnQuickSwitchKeyDown(e, quickSwitchSawAltModifier)) {
+    clearQuickSwitchUntrackedAltTimer();
+    e.preventDefault();
+    e.stopPropagation();
+    scheduleQuickSwitchCommit();
+    return;
+  }
+
   if (e.defaultPrevented) return;
 
   // Escape to cancel
@@ -1095,88 +1353,95 @@ function handleQuickSwitchKeyDown(e: KeyboardEvent) {
   }
 
   // Arrow navigation
-  if (e.key === "ArrowDown") {
+  const arrowHandler = QUICK_SWITCH_ARROW_HANDLERS[e.key];
+  if (arrowHandler) {
+    clearQuickSwitchUntrackedAltTimer();
     e.preventDefault();
-    advanceQuickSwitchSelectionDown();
-    return;
-  }
-
-  if (e.key === "ArrowUp") {
-    e.preventDefault();
-    advanceQuickSwitchSelectionUp();
-    return;
-  }
-
-  if (e.key === "ArrowRight") {
-    e.preventDefault();
-    advanceQuickSwitchSelection(1);
-    return;
-  }
-
-  if (e.key === "ArrowLeft") {
-    e.preventDefault();
-    advanceQuickSwitchSelection(-1);
+    e.stopPropagation();
+    arrowHandler();
     return;
   }
 
   // Enter to switch
   if (e.key === "Enter") {
     e.preventDefault();
-    if (state.quickSwitchTabs.length > 0 && state.selectedIndex >= 0) {
-      const tab = state.quickSwitchTabs[state.selectedIndex];
-      if (tab?.id) {
-        chrome.runtime.sendMessage({ action: "switchToTab", tabId: tab.id });
-        closeQuickSwitch();
-      }
-    }
+    e.stopPropagation();
+    switchToQuickSwitchSelected();
     return;
   }
 }
 
-function switchToQuickSwitchSelected() {
-  if (state.quickSwitchTabs.length > 0 && state.selectedIndex >= 0) {
-    const tab = state.quickSwitchTabs[state.selectedIndex];
-    if (tab?.id) {
-      chrome.runtime.sendMessage({ action: "switchToTab", tabId: tab.id });
-      closeQuickSwitch();
+function sendSwitchToTabMessage(tabId: number): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ action: "switchToTab", tabId }, () => {
+        if (chrome.runtime.lastError) {
+          console.debug(
+            "[Quick Switch] switchToTab message error:",
+            chrome.runtime.lastError.message,
+          );
+        }
+        resolve();
+      });
+    } catch {
+      resolve();
     }
+  });
+}
+
+function commitQuickSwitchTab(tabId: number) {
+  clearQuickSwitchCommitTimer();
+  clearQuickSwitchUntrackedAltTimer();
+  closeQuickSwitchInternal(sendSwitchToTabMessage(tabId));
+}
+
+function switchToQuickSwitchSelected() {
+  clearQuickSwitchCommitTimer();
+  clearQuickSwitchUntrackedAltTimer();
+  const tab =
+    state.quickSwitchTabs.length > 0 && state.selectedIndex >= 0
+      ? state.quickSwitchTabs[state.selectedIndex]
+      : undefined;
+  if (tab?.id) {
+    commitQuickSwitchTab(tab.id);
+    return;
   }
+  closeQuickSwitch();
+}
+
+export function commitPendingQuickSwitchIfScheduled(): boolean {
+  if (!state.isQuickSwitchVisible || !quickSwitchCommitScheduled) {
+    return false;
+  }
+  switchToQuickSwitchSelected();
+  return true;
 }
 
 function handleQuickSwitchKeyUp(e: KeyboardEvent) {
   if (!state.isQuickSwitchVisible) return;
-  if (e.defaultPrevented) return;
 
-  // Only react to the Alt key being released — this is the "commit" gesture,
-  // matching Windows Alt+Tab behavior. Ignore all other keyups.
-  if (e.key !== "Alt") return;
+  if (!isAltKeyEvent(e) && e.altKey === true) {
+    noteQuickSwitchAltDown();
+  }
+
+  // Commit on Alt release, matching Windows Alt+Tab. Also commit when a later
+  // keyup shows Alt is already up, which recovers a dropped Alt keyup.
+  if (!shouldCommitOnQuickSwitchKeyUp(e, quickSwitchSawAltModifier)) return;
 
   e.preventDefault();
   e.stopPropagation();
-
-  // Enforce a minimum display time so the user can actually see the overlay.
-  // If Alt is released too quickly (during render), defer the switch until
-  // the grace period expires.
-  const elapsed = Date.now() - quickSwitchReadyTime;
-  if (elapsed < QUICK_SWITCH_MIN_DISPLAY_MS) {
-    const remaining = QUICK_SWITCH_MIN_DISPLAY_MS - elapsed;
-    setTimeout(() => {
-      if (state.isQuickSwitchVisible) {
-        switchToQuickSwitchSelected();
-      }
-    }, remaining);
-    return;
-  }
-
-  switchToQuickSwitchSelected();
+  scheduleQuickSwitchCommit();
 }
 
 export async function showQuickSwitch(
   tabs: Tab[],
   activeTabId: number | null | undefined,
-  groups: Group[] = []
+  groups: Group[] = [],
+  options: { invokedViaAltShortcut?: boolean } = {},
 ) {
   log(`[Quick Switch] Opening with ${tabs.length} tabs and ${groups.length} groups`);
+
+  installQuickSwitchAltTracking();
 
   if (state.isQuickSwitchVisible) return;
 
@@ -1197,7 +1462,10 @@ export async function showQuickSwitch(
   state.isQuickSwitchVisible = true;
   state.quickSwitchTabs = tabs;
   state.groups = groups;
-  quickSwitchReadyTime = Date.now();
+  quickSwitchInvokedViaAlt = options.invokedViaAltShortcut ?? true;
+  if (quickSwitchAltHeld) {
+    quickSwitchSawAltModifier = true;
+  }
 
   // Start selection at the second tab (previous tab, like Alt+Tab)
   const activeIndex = tabs.findIndex((tab: Tab) => tab.id === activeTabId);
@@ -1216,8 +1484,7 @@ export async function showQuickSwitch(
   // missed when many tabs make DOM work expensive.
   window.addEventListener("keydown", handleQuickSwitchKeyDown, true);
   window.addEventListener("keyup", handleQuickSwitchKeyUp, true);
-  document.addEventListener("keydown", handleQuickSwitchKeyDown, true);
-  document.addEventListener("keyup", handleQuickSwitchKeyUp, true);
+  window.addEventListener("pointermove", handleQuickSwitchPointerMove, true);
 
   // Lock page interaction
   focus.lockPageInteraction();
@@ -1229,6 +1496,39 @@ export async function showQuickSwitch(
     quickSwitchGrid.focus();
   }
 
-  // Render tabs after the quick-switch commit listeners are active.
+  // Render tabs after the quick-switch commit listeners are active, then stamp
+  // readyTime so slow renders don't bypass QUICK_SWITCH_MIN_DISPLAY_MS.
   renderQuickSwitchTabs(tabs);
+  quickSwitchReadyTime = Date.now();
+
+  // Alt may already have been released while the overlay was still opening.
+  // The keyup happened before these listeners existed, so commit from the
+  // tracked release instead of waiting for Enter.
+  const hasRecentPreShowRelease = shouldCommitBecauseAltReleasedBeforeShow(
+    quickSwitchAltReleasedBeforeShow,
+    quickSwitchAltHeld,
+    quickSwitchAltReleasedAt,
+    Date.now(),
+    undefined,
+    quickSwitchInvokedViaAlt,
+  );
+  quickSwitchAltReleasedBeforeShow = false;
+
+  if (hasRecentPreShowRelease) {
+    scheduleQuickSwitchCommit();
+  } else if (
+    shouldStartUntrackedAltAutoCommit({
+      invokedViaAltShortcut: quickSwitchInvokedViaAlt,
+      altHeld: quickSwitchAltHeld,
+      releasedBeforeShow: false,
+    })
+  ) {
+    // Content script was just injected, focus was outside the page, or we are
+    // in the popup fallback, so Alt down/up could not be observed before open.
+    // Arm Alt recovery and commit shortly unless an Alt-held signal arrives.
+    quickSwitchSawAltModifier = true;
+    scheduleQuickSwitchUntrackedAltCommit(
+      QUICK_SWITCH_UNTRACKED_ALT_COMMIT_MS,
+    );
+  }
 }

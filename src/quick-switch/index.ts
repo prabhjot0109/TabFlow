@@ -5,8 +5,13 @@
 
 import {
   showQuickSwitch,
+  closeQuickSwitch,
   advanceQuickSwitchSelection,
+  commitPendingQuickSwitchIfScheduled,
+  installQuickSwitchAltTracking,
+  setQuickSwitchCloseHandler,
 } from "../content/ui/overlay";
+import { state } from "../content/state";
 import type { Group, Tab } from "../shared/types";
 import {
   closePopupWindowSoon,
@@ -18,12 +23,37 @@ type QuickSwitchPayload = {
   tabs: Tab[];
   groups: Group[];
   activeTabId: number | null;
+  invokedViaAltShortcut: boolean;
 };
 
-// Minimum time (ms) the popup must be open before blur/Alt-release can close it.
+// Minimum time (ms) the popup must be open before blur can close it.
 // This prevents the popup from closing due to transient focus changes during
 // window creation or when there are many tabs causing slow render.
 const MIN_POPUP_DISPLAY_MS = 100;
+const SWITCH_TO_TAB_ACK_TIMEOUT_MS = 150;
+
+let isPopupClosing = false;
+
+function finishPopupClose(commitPromise?: Promise<void>): void {
+  if (isPopupClosing) return;
+  isPopupClosing = true;
+
+  if (!commitPromise) {
+    closePopupWindowSoon();
+    return;
+  }
+
+  // Wait briefly for switchToTab IPC to complete before closing the popup
+  // window, so window.close() never cuts off the tab-switch message.
+  Promise.race([
+    commitPromise,
+    new Promise<void>((resolve) =>
+      setTimeout(resolve, SWITCH_TO_TAB_ACK_TIMEOUT_MS),
+    ),
+  ]).finally(() => {
+    closePopupWindowSoon();
+  });
+}
 
 function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
   const popupOpenTime = Date.now();
@@ -36,7 +66,14 @@ function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
   const debouncedClose = () => {
     if (blurCloseTimer) clearTimeout(blurCloseTimer);
     blurCloseTimer = setTimeout(() => {
-      closePopupWindowSoon();
+      if (commitPendingQuickSwitchIfScheduled()) {
+        return;
+      }
+      if (state.isQuickSwitchVisible) {
+        closeQuickSwitch();
+      } else {
+        finishPopupClose();
+      }
     }, 50);
   };
 
@@ -48,41 +85,17 @@ function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
     }
   });
 
-  // Auto-close once focus leaves the popup (e.g. tab switch completed).
-  // Use debounced version to handle transient focus changes.
+  // Auto-close once focus leaves the popup (e.g. tab switch completed or user
+  // clicked outside). Keyboard commit/cancel (Alt release, Enter, Escape) is
+  // handled by the shared overlay engine and calls finishPopupClose via
+  // setQuickSwitchCloseHandler so there is no timer race.
   window.addEventListener("blur", () => {
     const elapsed = Date.now() - popupOpenTime;
     if (elapsed < MIN_POPUP_DISPLAY_MS) {
-      // Too soon — the popup is still initializing, ignore this blur
       return;
     }
     debouncedClose();
   });
-
-  // Close on explicit cancel/confirm keys.
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" || event.key === "Enter") {
-      closePopupWindowSoon();
-    }
-  }, true);
-
-  // Only react to the Alt key being released — this is the important
-  // "commit" gesture that mirrors Windows Alt+Tab behavior.
-  document.addEventListener("keyup", (event) => {
-    if (event.key !== "Alt") return;
-
-    const elapsed = Date.now() - popupOpenTime;
-    if (elapsed < MIN_POPUP_DISPLAY_MS) {
-      // Alt released too quickly during render — defer the close
-      const remaining = MIN_POPUP_DISPLAY_MS - elapsed;
-      setTimeout(() => {
-        closePopupWindowSoon();
-      }, remaining);
-      return;
-    }
-
-    closePopupWindowSoon();
-  }, true);
 }
 
 async function requestTabsFromBackground(): Promise<QuickSwitchPayload | null> {
@@ -99,6 +112,10 @@ async function requestTabsFromBackground(): Promise<QuickSwitchPayload | null> {
       tabs: response.tabs as Tab[],
       groups: (Array.isArray(response.groups) ? response.groups : []) as Group[],
       activeTabId: getActiveTabId(response.tabs as Tab[]),
+      invokedViaAltShortcut:
+        typeof response.invokedViaAltShortcut === "boolean"
+          ? response.invokedViaAltShortcut
+          : true,
     };
   } catch (error) {
     console.error("[QS POPUP] Failed to request tabs:", error);
@@ -108,7 +125,12 @@ async function requestTabsFromBackground(): Promise<QuickSwitchPayload | null> {
 
 function parseStoredQuickSwitchPayload(stored: unknown): QuickSwitchPayload | null {
   const quickSwitchState = stored as
-    | { tabs?: Tab[]; groups?: Group[]; activeTabId?: number }
+    | {
+        tabs?: Tab[];
+        groups?: Group[];
+        activeTabId?: number;
+        invokedViaAltShortcut?: boolean;
+      }
     | undefined;
 
   if (
@@ -126,10 +148,16 @@ function parseStoredQuickSwitchPayload(stored: unknown): QuickSwitchPayload | nu
       typeof quickSwitchState.activeTabId === "number"
         ? quickSwitchState.activeTabId
         : getActiveTabId(quickSwitchState.tabs),
+    invokedViaAltShortcut:
+      typeof quickSwitchState.invokedViaAltShortcut === "boolean"
+        ? quickSwitchState.invokedViaAltShortcut
+        : true,
   };
 }
 
 async function initialize(): Promise<void> {
+  installQuickSwitchAltTracking();
+  setQuickSwitchCloseHandler(finishPopupClose);
   await initializeProtectedPopup<QuickSwitchPayload>({
     storageKey: "QuickSwitchTabData",
     errorLabel: "[QS POPUP]",
@@ -140,12 +168,14 @@ async function initialize(): Promise<void> {
     isEmpty: (payload) => payload.tabs.length === 0,
     setupLifecycle: setupPopupLifecycle,
     render: async (payload) => {
-      await showQuickSwitch(payload.tabs, payload.activeTabId, payload.groups);
+      await showQuickSwitch(payload.tabs, payload.activeTabId, payload.groups, {
+        invokedViaAltShortcut: payload.invokedViaAltShortcut,
+      });
     },
     cycleAction: {
       action: "QuickSwitchPopupCycleNext",
       onCycle: () => {
-        advanceQuickSwitchSelection(1);
+        advanceQuickSwitchSelection(1, { fromShortcutCycle: true });
       },
     },
   });
