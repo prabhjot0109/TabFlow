@@ -80,7 +80,7 @@ type IncomingMessage =
   | { action: "setQualityTier"; tier?: string }
   | { action: "updateCacheSettings"; maxTabs?: number; maxMB?: number }
   | { action: "createGroup"; tabId?: number }
-  | { action: "getTabsForFlow" }
+  | { action: "getTabsForFlow"; windowId?: number }
   | { action: "getTabsForQuickSwitch" };
 
 type MessageResponse = {
@@ -318,6 +318,7 @@ export async function handleMessage(
             // stays on the current tab without any flicker. This works for
             // regular http/https pages.
             duplicatedTab = await chrome.tabs.create({
+              windowId: tab.windowId,
               url: tab.url,
               active: false,
               index: tab.index + 1,
@@ -578,7 +579,16 @@ export async function handleMessage(
       case "createGroup":
         try {
           if (parsedRequest.tabId && chrome.tabs.group) {
-            const groupId = await chrome.tabs.group({ tabIds: parsedRequest.tabId });
+            const targetTab = await chrome.tabs
+              .get(parsedRequest.tabId)
+              .catch(() => null);
+            const groupId = await chrome.tabs.group({
+              tabIds: parsedRequest.tabId,
+              createProperties:
+                typeof targetTab?.windowId === "number"
+                  ? { windowId: targetTab.windowId }
+                  : undefined,
+            });
             sendResponse({ success: true, groupId });
           } else {
             sendResponse({
@@ -593,9 +603,20 @@ export async function handleMessage(
         break;
 
       case "getTabsForFlow":
-        // Used by the popup window fallback to request tab data directly
+        // Used by the popup window fallback and duplicateTab refresh
         try {
-          const targetWindowId = await resolveTargetNormalWindowId(sender);
+          let targetWindowId: number | null = null;
+          if (typeof parsedRequest.windowId === "number") {
+            const preferred = await chrome.windows
+              .get(parsedRequest.windowId)
+              .catch(() => null);
+            if (preferred?.type === "normal") {
+              targetWindowId = parsedRequest.windowId;
+            }
+          }
+          if (targetWindowId === null) {
+            targetWindowId = await resolveTargetNormalWindowId(sender);
+          }
           if (targetWindowId === null) {
             sendResponse({
               success: false,
@@ -604,13 +625,26 @@ export async function handleMessage(
             return;
           }
 
-          const { tabs: tabsData, groups: groupsData } =
-            await buildFlowPayload(targetWindowId, screenshotCache);
+          const {
+            tabs: tabsData,
+            groups: groupsData,
+            currentWindowId,
+            windows,
+          } = await buildFlowPayload(targetWindowId, screenshotCache);
+          const activeTab = tabsData.find(
+            (tab) =>
+              tab.active &&
+              tab.windowId === currentWindowId &&
+              typeof tab.id === "number",
+          );
 
           sendResponse({
             success: true,
             tabs: tabsData,
             groups: groupsData,
+            currentWindowId,
+            windows,
+            activeTabId: activeTab?.id ?? null,
           });
         } catch (error: unknown) {
           console.error("[ERROR] Failed to get tabs for Flow:", error);

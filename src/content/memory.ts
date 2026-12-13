@@ -1,10 +1,15 @@
 type ReleasableTabPayloadState = {
+  allTabs?: unknown[];
   currentTabs: unknown[];
   activeTabs: unknown[];
   filteredTabs: unknown[];
   quickSwitchTabs: unknown[];
   recentItems: unknown[];
   groups: unknown[];
+  windows?: unknown[];
+  currentWindowId?: number | null;
+  activeTabId?: number | null;
+  windowScope?: "all" | number;
   selectedIndex: number;
   history: {
     active: boolean;
@@ -19,12 +24,17 @@ type ReleasableTabPayloadState = {
 };
 
 export function releaseTabPayloadState(state: ReleasableTabPayloadState): void {
+  if ("allTabs" in state) state.allTabs = [];
   state.currentTabs = [];
   state.activeTabs = [];
   state.filteredTabs = [];
   state.quickSwitchTabs = [];
   state.recentItems = [];
   state.groups = [];
+  if ("windows" in state) state.windows = [];
+  if ("currentWindowId" in state) state.currentWindowId = null;
+  if ("activeTabId" in state) state.activeTabId = null;
+  if ("windowScope" in state) state.windowScope = "all";
   state.selectedIndex = 0;
 
   state.history.active = false;

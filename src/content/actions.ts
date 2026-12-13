@@ -13,20 +13,18 @@ import {
   withAlpha,
 } from "./ui/rendering";
 import { releaseTabPayloadState } from "./memory";
-import { fuzzyMatch } from "./input/search";
+import {
+  cycleWindowScope,
+  filterActiveTabs,
+  getScopedTabs,
+  isTabMediaCandidate,
+  shouldShowWindowToggle,
+  type WindowScope,
+} from "./input/tab-filter";
+
+export { isTabMediaCandidate };
 
 let noticeTimeout: ReturnType<typeof setTimeout> | null = null;
-
-export function isTabMediaCandidate(tab: Tab): boolean {
-  return Boolean(
-    tab.hasMedia ||
-      tab.isPlaying ||
-      tab.audible ||
-      tab.mutedInfo?.muted ||
-      tab.canPrev ||
-      tab.canNext,
-  );
-}
 
 export function getActiveBaseTabs(tabs: Tab[] = state.currentTabs): Tab[] {
   let result = tabs;
@@ -41,12 +39,17 @@ export function getActiveBaseTabs(tabs: Tab[] = state.currentTabs): Tab[] {
 
 export function getActiveSectionTitle(): string {
   if (state.viewMode === "recent") return "Recently Closed";
+  if (state.history.active) return "Tab History";
+  if (state.webSearch.active) return "Web Search";
   if (state.selectedGroupId !== null) {
     const group = state.groups.find((g) => g.id === state.selectedGroupId);
     const groupLabel = group?.title?.trim() || "Group";
     return state.mediaFilterActive ? `${groupLabel} · Media` : groupLabel;
   }
   if (state.mediaFilterActive) return "Media Tabs";
+  if ((state.domCache.searchBox?.value?.trim().length || 0) > 0) {
+    return "Search";
+  }
   return "Opened Tabs";
 }
 
@@ -147,6 +150,13 @@ export function syncGroupsToolbar(): void {
     const color = getGroupColor(group.color);
     const label = group.title?.trim() || "Group";
     const count = groupTabCounts.get(group.id) || 0;
+    const winInfo =
+      typeof group.windowId === "number" &&
+      state.currentWindowId !== null &&
+      group.windowId !== state.currentWindowId
+        ? state.windows.find((w) => w.id === group.windowId)
+        : undefined;
+    const groupDesc = winInfo ? `"${label}" · ${winInfo.shortLabel}` : `"${label}"`;
 
     const btn = document.createElement("button");
     btn.type = "button";
@@ -155,7 +165,7 @@ export function syncGroupsToolbar(): void {
     btn.setAttribute("aria-pressed", String(isActive));
     btn.title = isActive
       ? `Clear filter: ${label}`
-      : `Show tabs in "${label}" (${count})`;
+      : `Show tabs in ${groupDesc} (${count})`;
     btn.style.setProperty("--group-filter-color", color);
     btn.style.setProperty(
       "--group-filter-bg",
@@ -240,6 +250,68 @@ export function syncMediaToolbar(): void {
   mediaBar.classList.remove("hidden");
 }
 
+export function syncWindowToolbar(): void {
+  const windowBar = state.domCache.windowBar;
+  if (!windowBar) return;
+
+  const visible = shouldShowWindowToggle({
+    windows: state.windows,
+    viewMode: state.viewMode,
+    historyActive: state.history.active,
+    webSearchActive: state.webSearch.active,
+  });
+
+  if (!visible) {
+    windowBar.classList.add("hidden");
+    windowBar.replaceChildren();
+    return;
+  }
+
+  windowBar.replaceChildren();
+
+  const heading = document.createElement("span");
+  heading.className = "window-bar-label";
+  heading.textContent = "Window";
+  windowBar.appendChild(heading);
+
+  const pills = document.createElement("div");
+  pills.className = "window-pills";
+
+  const isAll = state.windowScope === "all";
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = `window-scope-btn window-scope-all-btn${isAll ? " active" : ""}`;
+  allBtn.dataset.windowScope = "all";
+  allBtn.setAttribute("aria-pressed", String(isAll));
+  allBtn.title = "Show all open windows (Shift+Tab)";
+  allBtn.textContent = "All";
+  pills.appendChild(allBtn);
+
+  state.windows.forEach((win, index) => {
+    const isActive = state.windowScope === win.id;
+    const numBtn = document.createElement("button");
+    numBtn.type = "button";
+    numBtn.className = `window-scope-btn window-scope-num-btn${isActive ? " active" : ""}`;
+    numBtn.dataset.windowScope = String(win.id);
+    numBtn.setAttribute("aria-pressed", String(isActive));
+    numBtn.title = `${win.label} (${win.tabCount} tabs) · Shift+Tab`;
+    numBtn.textContent = String(index + 1);
+    pills.appendChild(numBtn);
+  });
+
+  windowBar.appendChild(pills);
+  windowBar.classList.remove("hidden");
+
+  const activeBtn = pills.querySelector(
+    ".window-scope-btn.active",
+  ) as HTMLElement | null;
+  activeBtn?.scrollIntoView({
+    behavior: "smooth",
+    block: "nearest",
+    inline: "nearest",
+  });
+}
+
 function updateToggleButton(
   btnElement: HTMLElement,
   {
@@ -282,7 +354,7 @@ function updateTrackedTabState(
 ) {
   const seen = new Set<object>();
 
-  [state.currentTabs, state.filteredTabs, state.activeTabs].forEach((tabs) => {
+  [state.allTabs, state.currentTabs, state.filteredTabs, state.activeTabs].forEach((tabs) => {
     tabs.forEach((tab) => {
       if (!tab || tab.id !== tabId || seen.has(tab)) {
         return;
@@ -296,6 +368,7 @@ function updateTrackedTabState(
 
 function syncTabCardMediaState(tabId: number) {
   const tab =
+    state.allTabs.find((candidate) => candidate.id === tabId) ||
     state.currentTabs.find((candidate) => candidate.id === tabId) ||
     state.filteredTabs.find((candidate) => candidate.id === tabId) ||
     state.activeTabs.find((candidate) => candidate.id === tabId);
@@ -389,51 +462,32 @@ function syncTabCardMediaState(tabId: number) {
       nextBtn.remove();
     }
 
-    if (!muteBtn) {
-      muteBtn = buildActionIconButton(
-        hasMedia ? "tab-mute-btn visible" : "tab-mute-btn",
-        "mute",
-        isMuted ? "mute" : "unmute",
-        isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
-        tabId,
-        isMuted,
-      );
-      controls.appendChild(muteBtn);
-    } else {
-      muteBtn.classList.toggle("visible", hasMedia);
-      muteBtn.classList.toggle("muted", isMuted);
-      updateToggleButton(muteBtn, {
-        title: isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
-        pressed: isMuted,
-        iconName: isMuted ? "mute" : "unmute",
-      });
+    if (hasMedia) {
+      if (!muteBtn) {
+        muteBtn = buildActionIconButton(
+          "tab-mute-btn visible",
+          "mute",
+          isMuted ? "mute" : "unmute",
+          isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
+          tabId,
+          isMuted,
+        );
+        controls.appendChild(muteBtn);
+      } else {
+        muteBtn.classList.add("visible");
+        muteBtn.classList.toggle("muted", isMuted);
+        updateToggleButton(muteBtn, {
+          title: isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
+          pressed: isMuted,
+          iconName: isMuted ? "mute" : "unmute",
+        });
+      }
+    } else if (muteBtn) {
+      muteBtn.remove();
     }
   }
 
   syncMediaToolbar();
-}
-
-function createKbd(text: string): HTMLElement {
-  const kbd = document.createElement("kbd");
-  kbd.textContent = text;
-  return kbd;
-}
-
-export function renderHelpText(
-  helpText: HTMLElement | undefined,
-  items: Array<{ keys: string[]; action: string }>
-) {
-  if (!helpText) return;
-  helpText.replaceChildren();
-  items.forEach((item) => {
-    const span = document.createElement("span");
-    item.keys.forEach((key) => {
-      span.appendChild(createKbd(key));
-      span.appendChild(document.createTextNode(" "));
-    });
-    span.appendChild(document.createTextNode(item.action));
-    helpText.appendChild(span);
-  });
 }
 
 function cleanupGlobalListeners() {
@@ -493,6 +547,7 @@ export function closeOverlay() {
     hideOverlayNotice();
     state.mediaFilterActive = false;
     state.selectedGroupId = null;
+    state.windowScope = "all";
 
     // Cleanup
     state.lastFullscreenElement = null;
@@ -598,6 +653,7 @@ function handleEmptyAfterTabRemoval(): void {
     } else {
       renderTabsStandard(state.filteredTabs);
     }
+    syncWindowToolbar();
     syncGroupsToolbar();
     syncMediaToolbar();
     return;
@@ -606,9 +662,30 @@ function handleEmptyAfterTabRemoval(): void {
 }
 
 function removeTabFromAllLists(tabId: number): void {
+  const removedTab = state.allTabs.find((tab) => tab && tab.id === tabId);
+  state.allTabs = state.allTabs.filter((tab) => tab && tab.id !== tabId);
   state.currentTabs = state.currentTabs.filter((tab) => tab && tab.id !== tabId);
   state.filteredTabs = state.filteredTabs.filter((tab) => tab && tab.id !== tabId);
   state.activeTabs = state.activeTabs.filter((tab) => tab && tab.id !== tabId);
+
+  if (removedTab && typeof removedTab.windowId === "number") {
+    state.windows = state.windows
+      .map((win) =>
+        win.id === removedTab.windowId
+          ? { ...win, tabCount: Math.max(0, win.tabCount - 1) }
+          : win,
+      )
+      .filter((win) => win.isCurrent || win.tabCount > 0);
+    if (
+      state.windows.length <= 1 ||
+      (typeof state.windowScope === "number" &&
+        !state.windows.some((win) => win.id === state.windowScope && win.tabCount > 0))
+    ) {
+      state.windowScope = "all";
+      state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+      state.currentTabs = state.activeTabs;
+    }
+  }
 }
 
 export function closeTab(tabId: number) {
@@ -633,6 +710,7 @@ export function closeTab(tabId: number) {
         } else {
           renderTabsStandard(state.filteredTabs);
         }
+        syncWindowToolbar();
         syncGroupsToolbar();
         syncMediaToolbar();
       } else {
@@ -672,6 +750,7 @@ export function closeTab(tabId: number) {
             if (state.domCache.searchBox) {
               state.domCache.searchBox.focus();
             }
+            syncWindowToolbar();
             syncGroupsToolbar();
             syncMediaToolbar();
           } else {
@@ -704,7 +783,12 @@ export function duplicateTab(tabId: number) {
         }
         if (response?.success) {
           const selectedTabId = state.filteredTabs[state.selectedIndex]?.id;
-          chrome.runtime.sendMessage({ action: "getTabsForFlow" }, (getRes) => {
+          chrome.runtime.sendMessage(
+            {
+              action: "getTabsForFlow",
+              windowId: state.currentWindowId ?? undefined,
+            },
+            (getRes) => {
             if (chrome.runtime.lastError) {
               console.error(
                 "[Tab Flow] Error getting tabs for Flow after duplication:",
@@ -713,28 +797,37 @@ export function duplicateTab(tabId: number) {
               return;
             }
             if (getRes?.success && Array.isArray(getRes.tabs)) {
-              state.activeTabs = getRes.tabs;
-              state.currentTabs = getRes.tabs;
-              state.groups = getRes.groups || [];
-
-              // Re-apply current search query, group filter, and media filter if any
-              const query = state.domCache.searchBox?.value?.trim() || "";
-              const baseTabs = getActiveBaseTabs(state.currentTabs);
-              if (query) {
-                const scoredTabs = baseTabs.map((tab) => {
-                  const titleMatch = fuzzyMatch(tab.title, query);
-                  const urlMatch = fuzzyMatch(tab.url, query);
-                  const bestMatch = titleMatch.score > urlMatch.score ? titleMatch : urlMatch;
-                  return { tab, match: bestMatch.match, score: bestMatch.score };
-                });
-
-                state.filteredTabs = scoredTabs
-                  .filter((item) => item.match)
-                  .sort((a, b) => b.score - a.score)
-                  .map((item) => item.tab);
-              } else {
-                state.filteredTabs = baseTabs;
+              state.allTabs = getRes.tabs;
+              if (typeof getRes.currentWindowId === "number") {
+                state.currentWindowId = getRes.currentWindowId;
               }
+              if (Array.isArray(getRes.windows)) {
+                state.windows = getRes.windows;
+                if (
+                  state.windows.length <= 1 ||
+                  (typeof state.windowScope === "number" &&
+                    !state.windows.some((win) => win.id === state.windowScope))
+                ) {
+                  state.windowScope = "all";
+                }
+              }
+              state.groups = getRes.groups || [];
+              state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+              state.currentTabs = state.activeTabs;
+
+              // Re-apply current search query, window scope, group filter, and media filter if any
+              const query = state.domCache.searchBox?.value?.trim() || "";
+              state.filteredTabs = filterActiveTabs({
+                allTabs: state.allTabs,
+                windowScope: state.windowScope,
+                selectedGroupId: state.selectedGroupId,
+                mediaFilterActive: state.mediaFilterActive,
+                query,
+              });
+              if (state.domCache.sectionTitle) {
+                state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+              }
+              syncWindowToolbar();
               syncGroupsToolbar();
               syncMediaToolbar();
 
@@ -914,8 +1007,79 @@ function refreshActiveTabFiltering(): void {
     searchBox.dispatchEvent(new Event("input", { bubbles: true }));
     searchBox.focus();
   }
+  syncWindowToolbar();
   syncGroupsToolbar();
   syncMediaToolbar();
+}
+
+export function setWindowScope(nextScope: WindowScope): void {
+  if (state.viewMode !== "active" || state.history.active || state.windows.length <= 1) {
+    return;
+  }
+
+  if (state.webSearch.active) {
+    state.webSearch.active = false;
+  }
+
+  state.windowScope = nextScope;
+  state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+  state.currentTabs = state.activeTabs;
+
+  if (
+    state.selectedGroupId !== null &&
+    !state.activeTabs.some((tab) => tab.groupId === state.selectedGroupId)
+  ) {
+    state.selectedGroupId = null;
+  }
+
+  if (
+    state.mediaFilterActive &&
+    !state.activeTabs.some(isTabMediaCandidate)
+  ) {
+    state.mediaFilterActive = false;
+  }
+
+  const query = state.domCache.searchBox?.value?.trim() || "";
+  state.filteredTabs = filterActiveTabs({
+    allTabs: state.allTabs,
+    windowScope: state.windowScope,
+    selectedGroupId: state.selectedGroupId,
+    mediaFilterActive: state.mediaFilterActive,
+    query,
+  });
+
+  if (!query && state.filteredTabs.length > 1 && state.filteredTabs[0]?.id === state.activeTabId) {
+    state.selectedIndex = 1;
+  } else {
+    state.selectedIndex = 0;
+  }
+
+  if (state.domCache.grid) {
+    state.domCache.grid.classList.remove("search-mode", "recent-mode");
+    state.domCache.grid.scrollTop = 0;
+  }
+
+  if (state.domCache.sectionTitle) {
+    state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+  }
+
+  if (shouldUseVirtualRendering(state.filteredTabs.length)) {
+    renderTabsVirtual(state.filteredTabs);
+  } else {
+    renderTabsStandard(state.filteredTabs);
+  }
+
+  syncWindowToolbar();
+  syncGroupsToolbar();
+  syncMediaToolbar();
+  state.domCache.searchBox?.focus();
+}
+
+export function cycleWindowScopeAction(): void {
+  if (state.viewMode !== "active" || state.history.active || state.windows.length <= 1) {
+    return;
+  }
+  setWindowScope(cycleWindowScope(state.windows, state.windowScope));
 }
 
 export function toggleGroupFilter(groupId: number): void {
@@ -1026,33 +1190,13 @@ export function setViewMode(mode: "active" | "recent") {
     state.domCache.sectionTitle.textContent = getActiveSectionTitle();
   }
 
+  syncWindowToolbar();
   syncGroupsToolbar();
   syncMediaToolbar();
 
   // Update tab hint visibility
   if (state.domCache?.tabHint) {
     state.domCache.tabHint.classList.toggle("hidden", mode === "recent");
-  }
-
-  if (state.domCache?.helpText) {
-    if (mode === "recent") {
-      renderHelpText(state.domCache.helpText, [
-        { keys: ["Alt+W", "↑↓"], action: "Navigate" },
-        { keys: ["Enter"], action: "Restore" },
-        { keys: ["Backspace"], action: "Active Tabs" },
-        { keys: ["Esc"], action: "Exit" },
-      ]);
-    } else {
-      renderHelpText(state.domCache.helpText, [
-        { keys: ["Alt+W", "↑↓"], action: "Navigate" },
-        { keys: ["Enter"], action: "Switch Tab" },
-        { keys: ["Delete"], action: "Close" },
-        { keys: ["`"], action: "Duplicate" },
-        { keys: ["."], action: "Recent Tabs" },
-        { keys: [";"], action: "Tab History" },
-        { keys: ["Esc"], action: "Exit" },
-      ]);
-    }
   }
 }
 
@@ -1079,9 +1223,10 @@ export function createGroup(tabId: number) {
 
 export function switchToActive() {
   if (state.viewMode === "active") return;
-  setViewMode("active");
-  state.currentTabs = state.activeTabs || [];
+  state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+  state.currentTabs = state.activeTabs;
   state.filteredTabs = getActiveBaseTabs(state.currentTabs);
+  setViewMode("active");
 
   state.selectedIndex = 0;
   if (state.domCache.grid) {

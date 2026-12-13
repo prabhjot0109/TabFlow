@@ -42,7 +42,10 @@ const handleExtensionMessage = (
       sendResponse({ success: true, advanced: true });
       return true;
     }
-    showTabFlow(request.tabs, request.activeTabId, request.groups);
+    showTabFlow(request.tabs, request.activeTabId, request.groups, {
+      currentWindowId: request.currentWindowId,
+      windows: request.windows,
+    });
     sendResponse({ success: true });
   } else if (request.action === "showQuickSwitch") {
     // Quick switch (Alt+Q) - Alt+Tab style without search bar

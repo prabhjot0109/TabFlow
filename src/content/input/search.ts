@@ -1,19 +1,21 @@
 import { state } from "../state";
 import {
-  getActiveBaseTabs,
   getActiveSectionTitle,
-  renderHelpText,
   switchToActive,
   switchToRecent,
   syncGroupsToolbar,
   syncMediaToolbar,
+  syncWindowToolbar,
 } from "../actions";
+import { filterActiveTabs, fuzzyMatch } from "./tab-filter";
 import {
   renderTabsStandard,
   renderTabsVirtual,
   renderHistoryView,
   shouldUseVirtualRendering,
 } from "../ui/rendering";
+
+export { fuzzyMatch };
 
 const DEBUG_LOGGING = false;
 const log = (...args: unknown[]) => {
@@ -171,7 +173,10 @@ export function createSmartSearchHandler() {
   return (e: Event) => {
     const now = performance.now();
     const timeSinceLastSearch = now - lastSearchTime;
-    const isLargeTabSet = state.currentTabs.length >= LARGE_TAB_THRESHOLD;
+    const isLargeTabSet =
+      (state.viewMode === "active"
+        ? state.allTabs.length
+        : state.currentTabs.length) >= LARGE_TAB_THRESHOLD;
 
     // Clear any pending operations
     if (debounceTimer) {
@@ -241,20 +246,11 @@ export function handleSearch(e: Event) {
         state.domCache.sectionTitle.textContent = "Tab History";
       }
 
-      // Update help text for history mode
-      renderHelpText(state.domCache.helpText ?? undefined, [
-        { keys: [";"], action: "History Mode" },
-        { keys: ["←→"], action: "Switch Column" },
-        { keys: ["↑↓"], action: "Navigate" },
-        { keys: ["Enter"], action: "Go" },
-        { keys: ["Backspace"], action: "Exit" },
-        { keys: ["Esc"], action: "Close" },
-      ]);
-
       // Use the Navigation API to get actual browser history entries
       // This is more reliable than tracking history ourselves
       const historyData = getNavigationHistory();
       log("[Tab Flow] Navigation API history:", historyData);
+      syncWindowToolbar();
       syncGroupsToolbar();
       syncMediaToolbar();
       renderHistoryView(historyData);
@@ -291,6 +287,7 @@ export function handleSearch(e: Event) {
       if (state.domCache.sectionTitle) {
         state.domCache.sectionTitle.textContent = "Web Search";
       }
+      syncWindowToolbar();
       syncGroupsToolbar();
       syncMediaToolbar();
       resetGridScroll();
@@ -302,13 +299,6 @@ export function handleSearch(e: Event) {
     if (state.domCache.grid) {
       state.domCache.grid.classList.remove("search-mode");
     }
-
-    // Reset section title to default based on view mode
-    if (state.domCache.sectionTitle) {
-      state.domCache.sectionTitle.textContent = getActiveSectionTitle();
-    }
-    syncGroupsToolbar();
-    syncMediaToolbar();
 
     // '.' quick toggle
     const isDeleteBackward =
@@ -325,53 +315,50 @@ export function handleSearch(e: Event) {
       return;
     }
 
-    const baseTabs =
-      state.viewMode === "active"
-        ? getActiveBaseTabs(state.currentTabs)
-        : state.currentTabs;
-
-    if (!query) {
-      state.filteredTabs = baseTabs;
-      state.selectedIndex = 0;
-      resetGridScroll();
-
-      if (shouldUseVirtualRendering(baseTabs.length)) {
-        renderTabsVirtual(baseTabs);
+    if (state.viewMode === "active") {
+      state.filteredTabs = filterActiveTabs({
+        allTabs: state.allTabs,
+        windowScope: state.windowScope,
+        selectedGroupId: state.selectedGroupId,
+        mediaFilterActive: state.mediaFilterActive,
+        query,
+      });
+    } else {
+      if (!query) {
+        state.filteredTabs = state.currentTabs;
       } else {
-        renderTabsStandard(baseTabs);
+        const scoredTabs = state.currentTabs.map((tab) => {
+          const titleMatch = fuzzyMatch(tab.title, query);
+          const urlMatch = fuzzyMatch(tab.url, query);
+          const bestMatch =
+            titleMatch.score > urlMatch.score ? titleMatch : urlMatch;
+          return {
+            tab,
+            match: bestMatch.match,
+            score: bestMatch.score,
+          };
+        });
+        state.filteredTabs = scoredTabs
+          .filter((item) => item.match)
+          .sort((a, b) => b.score - a.score)
+          .map((item) => item.tab);
       }
-      return;
     }
 
-    // Filter and Sort tabs using fuzzy match
-    const scoredTabs = baseTabs.map((tab) => {
-      const titleMatch = fuzzyMatch(tab.title, query);
-      const urlMatch = fuzzyMatch(tab.url, query);
+    if (state.domCache.sectionTitle) {
+      state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+    }
+    syncWindowToolbar();
+    syncGroupsToolbar();
+    syncMediaToolbar();
 
-      // Take the best match
-      const bestMatch =
-        titleMatch.score > urlMatch.score ? titleMatch : urlMatch;
-
-      return {
-        tab,
-        match: bestMatch.match,
-        score: bestMatch.score,
-      };
-    });
-
-    const filtered = scoredTabs
-      .filter((item) => item.match)
-      .sort((a, b) => b.score - a.score)
-      .map((item) => item.tab);
-
-    state.filteredTabs = filtered;
     state.selectedIndex = 0;
     resetGridScroll();
 
-    if (shouldUseVirtualRendering(filtered.length)) {
-      renderTabsVirtual(filtered);
+    if (shouldUseVirtualRendering(state.filteredTabs.length)) {
+      renderTabsVirtual(state.filteredTabs);
     } else {
-      renderTabsStandard(filtered);
+      renderTabsStandard(state.filteredTabs);
     }
   } catch (error) {
     console.error("[Tab Flow] Error in handleSearch:", error);
@@ -381,73 +368,4 @@ export function handleSearch(e: Event) {
     resetGridScroll();
     renderTabsStandard(state.currentTabs);
   }
-}
-
-// Fuzzy match scoring
-export function fuzzyMatch(text: string | null | undefined, query: string) {
-  // Simple "characters in order" matcher with scoring
-  // Returns { match: boolean, score: number }
-
-  if (!text) return { match: false, score: 0 };
-
-  const t = String(text).toLowerCase();
-  const q = String(query ?? "").toLowerCase();
-
-  if (q.length === 0) return { match: true, score: 1 };
-  if (t === q) return { match: true, score: 100 };
-
-  // Exact substring matches get high priority
-  if (t.startsWith(q))
-    return { match: true, score: 80 + (q.length / t.length) * 10 };
-  if (t.includes(q))
-    return { match: true, score: 50 + (q.length / t.length) * 10 };
-
-  let tIdx = 0;
-  let qIdx = 0;
-  let score = 0;
-  let consecutive = 0;
-  let firstMatchIdx = -1;
-
-  while (tIdx < t.length && qIdx < q.length) {
-    if (t[tIdx] === q[qIdx]) {
-      if (firstMatchIdx === -1) firstMatchIdx = tIdx;
-
-      // Base score for match
-      let charScore = 1;
-
-      // Bonus for consecutive matches
-      if (consecutive > 0) {
-        charScore += 2 + consecutive; // Increasing bonus for longer runs
-      }
-
-      // Bonus for start of word (after space or start of string)
-      if (
-        tIdx === 0 ||
-        t[tIdx - 1] === " " ||
-        t[tIdx - 1] === "." ||
-        t[tIdx - 1] === "/" ||
-        t[tIdx - 1] === "-"
-      ) {
-        charScore += 3;
-      }
-
-      score += charScore;
-      consecutive++;
-      qIdx++;
-    } else {
-      consecutive = 0;
-    }
-    tIdx++;
-  }
-
-  // Must match all characters in query
-  if (qIdx < q.length) return { match: false, score: 0 };
-
-  // Penalty for total length difference (prefer shorter matches)
-  score -= (t.length - q.length) * 0.1;
-
-  // Penalty for late start
-  if (firstMatchIdx > 0) score -= firstMatchIdx * 0.5;
-
-  return { match: true, score: Math.max(1, score) };
 }

@@ -3,8 +3,19 @@
 // Used by: content script overlay, flow popup, quick-switch popup
 // ============================================================================
 
+export interface WindowInfo {
+  id: number;
+  label: string;
+  shortLabel: string;
+  isCurrent: boolean;
+  incognito?: boolean;
+  tabCount: number;
+}
+
 export interface Tab {
   id?: number;
+  windowId?: number;
+  windowLabel?: string;
   title?: string;
   url?: string;
   favIconUrl?: string;
@@ -29,4 +40,5 @@ export interface Group {
   id: number;
   title?: string;
   color: string;
+  windowId?: number;
 }

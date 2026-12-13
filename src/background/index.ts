@@ -29,7 +29,7 @@ import {
   hasBroadHostAccessSync,
   trackBroadHostAccess,
 } from "../shared/host-access";
-import type { Group, Tab } from "../shared/types";
+import type { Group, Tab, WindowInfo } from "../shared/types";
 
 const DEBUG_LOGGING = false;
 const log = (...args: unknown[]) => {
@@ -59,6 +59,8 @@ async function openFlowPopup(
   tabsData: Tab[],
   groupsData: Group[],
   activeTabId: number,
+  currentWindowId?: number,
+  windows: WindowInfo[] = [],
 ): Promise<void> {
   try {
     // Check if popup already exists and is still open
@@ -91,6 +93,8 @@ async function openFlowPopup(
         tabs: tabsData,
         groups: groupsData,
         activeTabId: activeTabId,
+        currentWindowId,
+        windows,
       },
     });
 
@@ -554,7 +558,7 @@ async function probeUnprobedMediaTabs(windowId: number): Promise<void> {
   if (!hasBroadHostAccessSync()) return;
 
   try {
-    const tabs = await chrome.tabs.query({ windowId });
+    const tabs = await chrome.tabs.query({ windowType: "normal" });
     const candidates = tabs.filter(
       (tab): tab is chrome.tabs.Tab & { id: number } =>
         typeof tab.id === "number" &&
@@ -564,12 +568,13 @@ async function probeUnprobedMediaTabs(windowId: number): Promise<void> {
     );
     if (candidates.length === 0) return;
 
-    // Prioritize audible/muted tabs first, cap total to keep overlay open <100ms.
-    candidates.sort(
-      (a, b) =>
-        Number(Boolean(b.audible || b.mutedInfo?.muted)) -
-        Number(Boolean(a.audible || a.mutedInfo?.muted)),
-    );
+    // Prioritize audible/muted tabs and current-window tabs first, cap total to keep overlay open <100ms.
+    candidates.sort((a, b) => {
+      const aMedia = Number(Boolean(a.audible || a.mutedInfo?.muted));
+      const bMedia = Number(Boolean(b.audible || b.mutedInfo?.muted));
+      if (aMedia !== bMedia) return bMedia - aMedia;
+      return Number(b.windowId === windowId) - Number(a.windowId === windowId);
+    });
     const batch = candidates.slice(0, 12);
 
     await Promise.race([
@@ -645,18 +650,27 @@ async function handleShowTabFlow(): Promise<void> {
       probeUnprobedMediaTabs(currentWindow.id),
     ]);
 
-    const { tabs: tabsData, groups: groupsData } = await buildFlowPayload(
-      currentWindow.id,
-      screenshotCache,
-      { recordCacheMetrics: true },
-    );
+    const {
+      tabs: tabsData,
+      groups: groupsData,
+      currentWindowId,
+      windows,
+    } = await buildFlowPayload(currentWindow.id, screenshotCache, {
+      recordCacheMetrics: true,
+    });
 
     if (!capturable) {
       console.log(
         "[INJECT] Protected page detected, opening popup window fallback...",
       );
       // Open popup window for protected pages
-      await openFlowPopup(tabsData, groupsData, activeTab.id);
+      await openFlowPopup(
+        tabsData,
+        groupsData,
+        activeTab.id,
+        currentWindowId,
+        windows,
+      );
       return;
     }
 
@@ -667,6 +681,8 @@ async function handleShowTabFlow(): Promise<void> {
         tabs: tabsData,
         groups: groupsData,
         activeTabId: activeTab.id,
+        currentWindowId,
+        windows,
       });
     } catch (error) {
       console.error("[ERROR] Failed to send Tab Flow message:", error);
@@ -676,7 +692,13 @@ async function handleShowTabFlow(): Promise<void> {
       console.warn(
         "[INJECT] Content script unavailable. Falling back to popup window.",
       );
-      await openFlowPopup(tabsData, groupsData, activeTab.id);
+      await openFlowPopup(
+        tabsData,
+        groupsData,
+        activeTab.id,
+        currentWindowId,
+        windows,
+      );
       return;
     }
 

@@ -11,6 +11,7 @@ import {
   switchToActive,
   switchToRecent,
   createGroup,
+  cycleWindowScopeAction,
 } from "../actions";
 import {
   countGridColumns,
@@ -167,6 +168,47 @@ function handleMediaShortcut(e: KeyboardEvent): boolean {
     return true;
   }
   return false;
+}
+
+function handleTabKey(e: KeyboardEvent, rawValue: string): void {
+  e.preventDefault();
+  const trimmedVal = rawValue.trim();
+
+  if (e.shiftKey) {
+    if (
+      state.viewMode === "active" &&
+      !state.history.active &&
+      state.windows.length > 1
+    ) {
+      cycleWindowScopeAction();
+    } else {
+      selectPrevious();
+    }
+    return;
+  }
+
+  if (state.viewMode === "recent") {
+    selectNext();
+  } else if (trimmedVal.length === 0) {
+    // Empty search: toggle web search mode on/off
+    state.webSearch.active = !state.webSearch.active;
+    if (state.domCache?.searchBox) {
+      state.domCache.searchBox.dispatchEvent(
+        new Event("input", { bubbles: true }),
+      );
+      state.domCache.searchBox.focus();
+    }
+  } else if (!trimmedVal.startsWith(";")) {
+    // Has text and not in history mode: search Google directly
+    window.open(
+      `https://www.google.com/search?q=${encodeURIComponent(trimmedVal)}`,
+      "_blank",
+    );
+    closeOverlay();
+  } else {
+    // Already in special mode: just navigate
+    selectNext();
+  }
 }
 
 function isHistoryModeActive() {
@@ -328,38 +370,7 @@ export function handleKeyDown(e: KeyboardEvent) {
         break;
 
       case "Tab":
-        e.preventDefault();
-        // Tab key: web search (no '?' prefix)
-        if (state.domCache?.searchBox) {
-          const val = state.domCache.searchBox.value.trim();
-          if (e.shiftKey) {
-            selectPrevious();
-          } else if (state.viewMode === "recent") {
-            selectNext();
-          } else if (val.length === 0) {
-            // Empty: toggle web search mode on/off
-            state.webSearch.active = !state.webSearch.active;
-            state.domCache.searchBox.dispatchEvent(
-              new Event("input", { bubbles: true })
-            );
-            state.domCache.searchBox.focus();
-          } else if (!val.startsWith(";")) {
-            // Has text (normal mode): search Google directly
-            window.open(
-              `https://www.google.com/search?q=${encodeURIComponent(val)}`,
-              "_blank"
-            );
-            closeOverlay();
-          } else {
-            selectNext();
-          }
-        } else {
-          if (e.shiftKey) {
-            selectPrevious();
-          } else {
-            selectNext();
-          }
-        }
+        handleTabKey(e, state.domCache?.searchBox?.value || "");
         break;
 
       case "ArrowRight":
@@ -551,36 +562,9 @@ export function handleSearchKeydown(e: KeyboardEvent) {
       return;
     }
 
-    // Tab key: Google search functionality
+    // Tab key: Shift+Tab switches window scope (when multi-window), Tab triggers Google search
     if (e.key === "Tab") {
-      e.preventDefault();
-      const val = (e.target as HTMLInputElement).value || "";
-      const trimmedVal = val.trim();
-
-      if (e.shiftKey) {
-        // Shift+Tab: navigate backward
-        selectPrevious();
-      } else if (state.viewMode === "recent") {
-        selectNext();
-      } else if (trimmedVal.length === 0) {
-        // Empty search: toggle web search mode on/off
-        state.webSearch.active = !state.webSearch.active;
-        if (state.domCache?.searchBox) {
-          state.domCache.searchBox.dispatchEvent(
-            new Event("input", { bubbles: true })
-          );
-        }
-      } else if (!trimmedVal.startsWith(";")) {
-        // Has text and not in history mode: search Google directly
-        window.open(
-          `https://www.google.com/search?q=${encodeURIComponent(trimmedVal)}`,
-          "_blank"
-        );
-        closeOverlay();
-      } else {
-        // Already in special mode: just navigate
-        selectNext();
-      }
+      handleTabKey(e, (e.target as HTMLInputElement).value || "");
       return;
     }
 

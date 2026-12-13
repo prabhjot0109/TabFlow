@@ -1,5 +1,6 @@
 import { state, Tab } from "../state";
 import { closeOverlay } from "../actions";
+import { isCrossWindowTab, isTabMediaCandidate } from "../input/tab-filter";
 import { syncPanelDensity } from "./panel-layout";
 
 const DEBUG_LOGGING = false;
@@ -436,13 +437,29 @@ export function createTabCard(
   }
   tabCard.dataset.tabIndex = String(index);
 
+  const isOtherWindow =
+    !tab.sessionId &&
+    !tab.isWebSearch &&
+    isCrossWindowTab(tab, state.currentWindowId);
+  const showWindowBadge =
+    !tab.sessionId &&
+    !tab.isWebSearch &&
+    state.windows.length > 1 &&
+    typeof tab.windowId === "number";
+  const windowBadgeText = showWindowBadge
+    ? tab.windowLabel || (isOtherWindow ? "Other" : null)
+    : null;
+
   const tabTitle = tab.title ?? "Untitled";
   const tabUrl = tab.url ?? "";
   tabCard.setAttribute(
     "aria-selected",
     index === state.selectedIndex ? "true" : "false"
   );
-  tabCard.setAttribute("aria-label", `${tabTitle} - ${tabUrl}`);
+  const labelParts = [tabTitle];
+  if (windowBadgeText) labelParts.push(windowBadgeText);
+  if (tabUrl) labelParts.push(tabUrl);
+  tabCard.setAttribute("aria-label", labelParts.join(" - "));
 
   // Determine if we should show screenshot or favicon
   const screenshot =
@@ -461,6 +478,12 @@ export function createTabCard(
   if (tab.pinned) classList.add("pinned");
   if (tab.sessionId) classList.add("recent-item");
   if (markCurrent && tab.active) classList.add("current-tab");
+  if (isOtherWindow) {
+    classList.add("other-window");
+    if (typeof tab.windowId === "number") {
+      tabCard.dataset.windowId = String(tab.windowId);
+    }
+  }
 
   // Tab Groups Support
   let groupColor: string | null = null;
@@ -545,13 +568,25 @@ export function createTabCard(
     header.appendChild(pill);
   }
 
-  // Media controls - create buttons dynamically with DOM API (no innerHTML for security)
+  // Subtle cross-window badge
+  if (windowBadgeText) {
+    const header = tabCard.querySelector(".tab-header") as HTMLElement;
+    const badge = document.createElement("span");
+    badge.className = "window-badge";
+    badge.textContent = windowBadgeText;
+    const winInfo = state.windows.find((w) => w.id === tab.windowId);
+    badge.title = winInfo
+      ? `Open in ${winInfo.label}`
+      : `Open in ${windowBadgeText}`;
+    header.appendChild(badge);
+  }
+
+  // Media controls - only shown for tabs containing media/audio
   if (showControls && !tab.sessionId && !tab.isWebSearch) {
     const isPlaying = getEffectivePlaybackState(tab);
     const isAudible = Boolean(tab.audible);
     const isMuted = Boolean(tab.mutedInfo?.muted);
-    const hasMediaElements = Boolean(tab.hasMedia || isPlaying || isMuted || isAudible);
-    const showMediaControls = hasMediaElements;
+    const hasMediaElements = isTabMediaCandidate(tab);
 
     if (hasMediaElements) classList.add("has-media");
     if (isPlaying) classList.add("is-playing");
@@ -560,7 +595,7 @@ export function createTabCard(
 
     closeBtn.dataset.tabId = String(tab.id);
 
-    if (showMediaControls) {
+    if (hasMediaElements) {
       if (tab.canPrev) {
         const prevBtn = createMediaButton(
           "tab-prev-btn visible",
@@ -595,20 +630,18 @@ export function createTabCard(
         nextBtn.dataset.tabId = String(tab.id);
         mediaControls.appendChild(nextBtn);
       }
-    }
 
-    // Mute works on every tab via chrome.tabs.update: persistent on media tabs,
-    // revealed on card hover for all other tabs.
-    const muteBtn = createMediaButton(
-      showMediaControls ? "tab-mute-btn visible" : "tab-mute-btn",
-      "mute",
-      isMuted ? SVG_MUTE_TEMPLATE : SVG_UNMUTE_TEMPLATE,
-      isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
-      Boolean(isMuted)
-    );
-    muteBtn.dataset.tabId = String(tab.id);
-    if (isMuted) muteBtn.classList.add("muted");
-    mediaControls.appendChild(muteBtn);
+      const muteBtn = createMediaButton(
+        "tab-mute-btn visible",
+        "mute",
+        isMuted ? SVG_MUTE_TEMPLATE : SVG_UNMUTE_TEMPLATE,
+        isMuted ? "Unmute tab (Alt+M)" : "Mute tab (Alt+M)",
+        Boolean(isMuted)
+      );
+      muteBtn.dataset.tabId = String(tab.id);
+      if (isMuted) muteBtn.classList.add("muted");
+      mediaControls.appendChild(muteBtn);
+    }
   } else {
     // Hide media controls and close button for session/web search items
     mediaControls.style.display = "none";

@@ -7,7 +7,7 @@ import { showTabFlow } from "../content/ui/overlay";
 import { selectNext } from "../content/input/keyboard";
 import { enforceSingleSelection } from "../content/ui/rendering";
 import { state } from "../content/state";
-import type { Group, Tab } from "../shared/types";
+import type { Group, Tab, WindowInfo } from "../shared/types";
 import {
   closePopupWindowSoon,
   getActiveTabId,
@@ -18,6 +18,8 @@ type FlowPayload = {
   tabs: Tab[];
   groups: Group[];
   activeTabId: number | null;
+  currentWindowId?: number | null;
+  windows?: WindowInfo[];
 };
 
 function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
@@ -64,10 +66,28 @@ async function requestTabsFromBackground(): Promise<FlowPayload | null> {
 
     const tabs = response.tabs as Tab[];
     const groups = (Array.isArray(response.groups) ? response.groups : []) as Group[];
+    const currentWindowId =
+      typeof response.currentWindowId === "number"
+        ? response.currentWindowId
+        : null;
+    const windows = (
+      Array.isArray(response.windows) ? response.windows : []
+    ) as WindowInfo[];
+    const activeTabId =
+      typeof response.activeTabId === "number"
+        ? response.activeTabId
+        : (tabs.find(
+            (tab) =>
+              tab.active &&
+              (currentWindowId === null || tab.windowId === currentWindowId) &&
+              typeof tab.id === "number",
+          )?.id ?? getActiveTabId(tabs));
     return {
       tabs,
       groups,
-      activeTabId: getActiveTabId(tabs),
+      activeTabId,
+      currentWindowId,
+      windows,
     };
   } catch (error) {
     console.error("[FLOW POPUP] Failed to request tabs:", error);
@@ -77,7 +97,13 @@ async function requestTabsFromBackground(): Promise<FlowPayload | null> {
 
 function parseStoredFlowPayload(stored: unknown): FlowPayload | null {
   const flowState = stored as
-    | { tabs?: Tab[]; groups?: Group[]; activeTabId?: number }
+    | {
+        tabs?: Tab[];
+        groups?: Group[];
+        activeTabId?: number;
+        currentWindowId?: number;
+        windows?: WindowInfo[];
+      }
     | undefined;
 
   if (!flowState || !Array.isArray(flowState.tabs) || flowState.tabs.length === 0) {
@@ -91,6 +117,11 @@ function parseStoredFlowPayload(stored: unknown): FlowPayload | null {
       typeof flowState.activeTabId === "number"
         ? flowState.activeTabId
         : getActiveTabId(flowState.tabs),
+    currentWindowId:
+      typeof flowState.currentWindowId === "number"
+        ? flowState.currentWindowId
+        : null,
+    windows: Array.isArray(flowState.windows) ? flowState.windows : [],
   };
 }
 
@@ -105,7 +136,10 @@ async function initialize(): Promise<void> {
     isEmpty: (payload) => payload.tabs.length === 0,
     setupLifecycle: setupPopupLifecycle,
     render: (payload) => {
-      showTabFlow(payload.tabs, payload.activeTabId, payload.groups);
+      showTabFlow(payload.tabs, payload.activeTabId, payload.groups, {
+        currentWindowId: payload.currentWindowId,
+        windows: payload.windows,
+      });
     },
     cycleAction: {
       action: "FlowPopupCycleNext",

@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  cycleWindowScope,
+  filterActiveTabs,
+  getScopedTabs,
+  isCrossWindowTab,
+  isTabMediaCandidate,
+  shouldShowWindowToggle,
+} from "../src/content/input/tab-filter.ts";
+
+const windows = [
+  { id: 10, label: "Current Window", shortLabel: "Win 1", isCurrent: true, tabCount: 2 },
+  { id: 20, label: "Window 2", shortLabel: "Win 2", isCurrent: false, tabCount: 2 },
+];
+
+const sampleTabs = [
+  {
+    id: 1,
+    windowId: 10,
+    windowLabel: "Win 1",
+    title: "GitHub Dashboard",
+    url: "https://github.com/dashboard",
+    groupId: -1,
+  },
+  {
+    id: 2,
+    windowId: 10,
+    windowLabel: "Win 1",
+    title: "YouTube Music",
+    url: "https://music.youtube.com",
+    hasMedia: true,
+    isPlaying: true,
+    groupId: 100,
+  },
+  {
+    id: 3,
+    windowId: 20,
+    windowLabel: "Win 2",
+    title: "Figma Design System",
+    url: "https://figma.com/file/abc",
+    groupId: -1,
+  },
+  {
+    id: 4,
+    windowId: 20,
+    windowLabel: "Win 2",
+    title: "GitHub Pull Requests",
+    url: "https://github.com/pulls",
+    mutedInfo: { muted: true },
+    groupId: 200,
+  },
+];
+
+test("getScopedTabs returns all tabs for all and isolates per windowId", () => {
+  assert.deepEqual(
+    getScopedTabs(sampleTabs, "all").map((t) => t.id),
+    [1, 2, 3, 4],
+  );
+  assert.deepEqual(
+    getScopedTabs(sampleTabs, 10).map((t) => t.id),
+    [1, 2],
+  );
+  assert.deepEqual(
+    getScopedTabs(sampleTabs, 20).map((t) => t.id),
+    [3, 4],
+  );
+});
+
+test("cycleWindowScope cycles All -> 1 -> 2 -> All", () => {
+  assert.equal(cycleWindowScope(windows, "all"), 10);
+  assert.equal(cycleWindowScope(windows, 10), 20);
+  assert.equal(cycleWindowScope(windows, 20), "all");
+  assert.equal(cycleWindowScope([windows[0]], "all"), "all");
+});
+
+test("filterActiveTabs defaults to searching all windows and isolates search when a specific window is selected", () => {
+  const allSearch = filterActiveTabs({
+    allTabs: sampleTabs,
+    windowScope: "all",
+    selectedGroupId: null,
+    mediaFilterActive: false,
+    query: "github",
+  });
+  assert.deepEqual(
+    allSearch.map((t) => t.id),
+    [1, 4],
+  );
+
+  // When switched to window 1 (id 10), only window 1 tabs are visible & searchable
+  const win1Search = filterActiveTabs({
+    allTabs: sampleTabs,
+    windowScope: 10,
+    selectedGroupId: null,
+    mediaFilterActive: false,
+    query: "figma",
+  });
+  assert.deepEqual(win1Search, []);
+
+  // When switched to window 2 (id 20), window 2 tabs are visible & searchable
+  const win2Search = filterActiveTabs({
+    allTabs: sampleTabs,
+    windowScope: 20,
+    selectedGroupId: null,
+    mediaFilterActive: false,
+    query: "figma",
+  });
+  assert.deepEqual(
+    win2Search.map((t) => t.id),
+    [3],
+  );
+});
+
+test("filterActiveTabs respects group and media filters inside the selected window scope", () => {
+  const allMedia = filterActiveTabs({
+    allTabs: sampleTabs,
+    windowScope: "all",
+    selectedGroupId: null,
+    mediaFilterActive: true,
+    query: "",
+  });
+  assert.deepEqual(
+    allMedia.map((t) => t.id),
+    [2, 4],
+  );
+
+  const win1Media = filterActiveTabs({
+    allTabs: sampleTabs,
+    windowScope: 10,
+    selectedGroupId: null,
+    mediaFilterActive: true,
+    query: "",
+  });
+  assert.deepEqual(
+    win1Media.map((t) => t.id),
+    [2],
+  );
+
+  const win2Group = filterActiveTabs({
+    allTabs: sampleTabs,
+    windowScope: 20,
+    selectedGroupId: 200,
+    mediaFilterActive: false,
+    query: "",
+  });
+  assert.deepEqual(
+    win2Group.map((t) => t.id),
+    [4],
+  );
+});
+
+test("shouldShowWindowToggle only shows when multiple windows are open in active mode", () => {
+  assert.equal(
+    shouldShowWindowToggle({
+      windows: [windows[0]],
+      viewMode: "active",
+      historyActive: false,
+      webSearchActive: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldShowWindowToggle({
+      windows,
+      viewMode: "active",
+      historyActive: false,
+      webSearchActive: false,
+    }),
+    true,
+  );
+
+  assert.equal(
+    shouldShowWindowToggle({
+      windows,
+      viewMode: "recent",
+      historyActive: false,
+      webSearchActive: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldShowWindowToggle({
+      windows,
+      viewMode: "active",
+      historyActive: true,
+      webSearchActive: false,
+    }),
+    false,
+  );
+});
+
+test("isTabMediaCandidate and isCrossWindowTab detect media and cross-window tabs", () => {
+  assert.equal(isTabMediaCandidate(sampleTabs[0]), false);
+  assert.equal(isTabMediaCandidate(sampleTabs[1]), true);
+  assert.equal(isTabMediaCandidate(sampleTabs[3]), true);
+
+  assert.equal(isCrossWindowTab(sampleTabs[0], 10), false);
+  assert.equal(isCrossWindowTab(sampleTabs[2], 10), true);
+  assert.equal(isCrossWindowTab(sampleTabs[2], null), false);
+});

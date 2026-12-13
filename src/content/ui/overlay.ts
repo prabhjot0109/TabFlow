@@ -1,16 +1,19 @@
-import { state, type Group, type Tab } from "../state";
+import { state, type Group, type Tab, type WindowInfo } from "../state";
 import { SHADOW_CSS, SHADOW_HOST_ID } from "./styles";
 import {
   closeOverlay,
   hideOverlayNotice,
   pauseAllMediaTabs,
   setViewMode,
+  setWindowScope,
   syncGroupsToolbar,
   syncMediaToolbar,
+  syncWindowToolbar,
   toggleGroupFilter,
   toggleMediaFilter,
   toggleMuteAllMediaTabs,
 } from "../actions";
+import { getScopedTabs } from "../input/tab-filter";
 import {
   applyPanelStyleContract,
   syncPanelDensity,
@@ -438,7 +441,7 @@ export function createOverlay() {
   searchRow.appendChild(searchWrap);
   container.appendChild(searchRow);
 
-  // Section header with media toolbar + view toggle
+  // Section header: view title + tab groups only (when groups are open)
   const sectionHeader = document.createElement("div");
   sectionHeader.className = "tab-flow-section-header";
 
@@ -447,22 +450,57 @@ export function createOverlay() {
   sectionTitle.textContent = "Opened Tabs";
   sectionTitle.id = "tab-flow-title";
 
-  const headerActions = document.createElement("div");
-  headerActions.className = "tab-flow-header-actions";
-
   const groupsBar = document.createElement("div");
   groupsBar.className = "tab-flow-groups-bar hidden";
   groupsBar.setAttribute("role", "group");
   groupsBar.setAttribute("aria-label", "Filter by tab group");
 
-  const mediaBar = document.createElement("div");
-  mediaBar.className = "tab-flow-media-bar hidden";
-
-  const viewToggle = document.createElement("div");
-  viewToggle.className = "tab-flow-view-toggle";
+  sectionHeader.appendChild(sectionTitle);
+  sectionHeader.appendChild(groupsBar);
+  container.appendChild(sectionHeader);
 
   // Use globally cached view mode (loaded from chrome.storage at extension init)
   const currentView = getCachedViewMode();
+
+  // Grid container with virtual scrolling support
+  const grid = document.createElement("div");
+  grid.className = `tab-flow-grid ${currentView === "list" ? "list-view" : ""}`;
+  grid.id = "tab-flow-grid";
+  grid.setAttribute("role", "listbox");
+  grid.setAttribute("aria-label", "Open tabs");
+  container.appendChild(grid);
+
+  // Actionable notice bar (hidden unless an error/permission hint is shown)
+  const noticeBar = document.createElement("div");
+  noticeBar.className = "tab-flow-notice hidden";
+  noticeBar.setAttribute("role", "status");
+  noticeBar.setAttribute("aria-live", "polite");
+  container.appendChild(noticeBar);
+
+  // Bottom action & status bar: Window / Media controls on left, Grid/List + ? on right
+  const footerBar = document.createElement("div");
+  footerBar.className = "tab-flow-footer";
+  footerBar.id = "tab-flow-footer";
+
+  const footerLeft = document.createElement("div");
+  footerLeft.className = "tab-flow-footer-left";
+
+  const windowBar = document.createElement("div");
+  windowBar.className = "tab-flow-window-bar hidden";
+  windowBar.setAttribute("role", "group");
+  windowBar.setAttribute("aria-label", "Filter by window");
+
+  const mediaBar = document.createElement("div");
+  mediaBar.className = "tab-flow-media-bar hidden";
+
+  footerLeft.appendChild(windowBar);
+  footerLeft.appendChild(mediaBar);
+
+  const footerRight = document.createElement("div");
+  footerRight.className = "tab-flow-footer-right";
+
+  const viewToggle = document.createElement("div");
+  viewToggle.className = "tab-flow-view-toggle";
 
   const gridViewBtn = document.createElement("button");
   gridViewBtn.type = "button";
@@ -487,39 +525,27 @@ export function createOverlay() {
   viewToggle.appendChild(gridViewBtn);
   viewToggle.appendChild(listViewBtn);
 
-  headerActions.appendChild(mediaBar);
-  headerActions.appendChild(viewToggle);
+  // TODO: Implement VS Code-style command palette / shortcuts modal triggered by '?' key and this button
+  const commandPaletteBtn = document.createElement("button");
+  commandPaletteBtn.type = "button";
+  commandPaletteBtn.className = "footer-help-btn";
+  commandPaletteBtn.dataset.action = "open-command-palette";
+  commandPaletteBtn.title = "Shortcuts & Commands (?) — Command palette coming soon";
+  commandPaletteBtn.setAttribute("aria-label", "Shortcuts and commands");
+  commandPaletteBtn.appendChild(createKbd("?"));
+  const helpLabel = document.createElement("span");
+  helpLabel.textContent = "Shortcuts";
+  commandPaletteBtn.appendChild(helpLabel);
 
-  sectionHeader.appendChild(sectionTitle);
-  sectionHeader.appendChild(groupsBar);
-  sectionHeader.appendChild(headerActions);
-  container.appendChild(sectionHeader);
+  footerRight.appendChild(commandPaletteBtn);
+  footerRight.appendChild(viewToggle);
 
-  // Grid container with virtual scrolling support
-  const grid = document.createElement("div");
-  grid.className = `tab-flow-grid ${currentView === "list" ? "list-view" : ""}`;
-  grid.id = "tab-flow-grid";
-  grid.setAttribute("role", "listbox");
-  grid.setAttribute("aria-label", "Open tabs");
-  container.appendChild(grid);
-
-  // Actionable notice bar (hidden unless an error/permission hint is shown)
-  const noticeBar = document.createElement("div");
-  noticeBar.className = "tab-flow-notice hidden";
-  noticeBar.setAttribute("role", "status");
-  noticeBar.setAttribute("aria-live", "polite");
-  container.appendChild(noticeBar);
-
-  // Help text - Raycast-style action bar (centered)
-  const helpText = document.createElement("div");
-  helpText.className = "tab-flow-help";
-  helpText.id = "tab-flow-help";
-  helpText.setAttribute("aria-live", "polite");
-  helpText.setAttribute("aria-atomic", "true");
-  container.appendChild(helpText);
+  footerBar.appendChild(footerLeft);
+  footerBar.appendChild(footerRight);
+  container.appendChild(footerBar);
 
   container.setAttribute("aria-labelledby", sectionTitle.id);
-  container.setAttribute("aria-describedby", helpText.id);
+  container.setAttribute("aria-describedby", footerBar.id);
 
   const focusStart = createFocusGuard(() => searchBox.focus());
   const focusEnd = createFocusGuard(() => searchBox.focus());
@@ -556,6 +582,37 @@ export function createOverlay() {
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
         groupsBar.scrollLeft += e.deltaY;
+      }
+    },
+    { passive: false }
+  );
+
+  // Window scope selector (All | 1 | 2 | ...) with horizontal wheel scroll
+  windowBar.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest(
+      ".window-scope-btn"
+    ) as HTMLButtonElement | null;
+    if (!btn) return;
+    const rawScope = btn.dataset.windowScope;
+    if (!rawScope) return;
+    if (rawScope === "all") {
+      setWindowScope("all");
+    } else {
+      const parsedId = Number.parseInt(rawScope, 10);
+      if (!Number.isNaN(parsedId)) {
+        setWindowScope(parsedId);
+      }
+    }
+  });
+
+  windowBar.addEventListener(
+    "wheel",
+    (e) => {
+      const pills = windowBar.querySelector(".window-pills") as HTMLElement | null;
+      if (!pills || pills.scrollWidth <= pills.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        pills.scrollLeft += e.deltaY;
       }
     },
     { passive: false }
@@ -613,10 +670,10 @@ export function createOverlay() {
     searchBox,
     container,
     searchWrap,
-    helpText,
     sectionTitle,
     tabHint,
     groupsBar,
+    windowBar,
     mediaBar,
     noticeBar,
   };
@@ -629,7 +686,11 @@ export function createOverlay() {
 export function showTabFlow(
   tabs: Tab[],
   activeTabId: number | null | undefined,
-  groups: Group[] = []
+  groups: Group[] = [],
+  windowContext: {
+    currentWindowId?: number | null;
+    windows?: WindowInfo[];
+  } = {},
 ) {
   log(`[Tab Flow] Opening with ${tabs.length} tabs and ${groups.length} groups`);
 
@@ -663,6 +724,7 @@ export function showTabFlow(
   state.history.active = false;
   state.mediaFilterActive = false;
   state.selectedGroupId = null;
+  state.windowScope = "all";
 
   createOverlay();
   hideOverlayNotice();
@@ -679,11 +741,23 @@ export function showTabFlow(
 
   showOverlayInTopLayer(overlayEl);
 
-  state.activeTabs = tabs;
-  state.currentTabs = tabs;
+  const resolvedCurrentWindowId =
+    typeof windowContext.currentWindowId === "number"
+      ? windowContext.currentWindowId
+      : (tabs.find((tab) => tab.id === activeTabId)?.windowId ?? null);
+
+  state.allTabs = tabs;
+  state.currentWindowId = resolvedCurrentWindowId;
+  state.activeTabId = typeof activeTabId === "number" ? activeTabId : null;
+  state.windows = Array.isArray(windowContext.windows)
+    ? windowContext.windows
+    : [];
+  state.activeTabs = getScopedTabs(tabs, state.windowScope);
+  state.currentTabs = state.activeTabs;
   state.groups = groups;
-  state.filteredTabs = tabs;
+  state.filteredTabs = state.activeTabs;
   setViewMode("active");
+  syncWindowToolbar();
   syncGroupsToolbar();
   syncMediaToolbar();
 
@@ -695,8 +769,10 @@ export function showTabFlow(
 
   // Start selection at the second tab (most recently used that isn't current)
   // This mimics Alt+Tab behavior where pressing the shortcut once shows the previous tab
-  const activeIndex = tabs.findIndex((tab: Tab) => tab.id === activeTabId);
-  if (tabs.length > 1 && activeIndex === 0) {
+  const activeIndex = state.filteredTabs.findIndex(
+    (tab: Tab) => tab.id === activeTabId,
+  );
+  if (state.filteredTabs.length > 1 && activeIndex === 0) {
     // Current tab is first (most recent), select the second one
     state.selectedIndex = 1;
   } else if (activeIndex > 0) {

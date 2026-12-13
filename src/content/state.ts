@@ -1,12 +1,19 @@
 // Import shared types for local use and re-export (single source of truth)
-import type { Tab, Group } from "../shared/types";
-export type { Tab, Group } from "../shared/types";
+import type { Tab, Group, WindowInfo } from "../shared/types";
+import type { WindowScope } from "./input/tab-filter";
+export type { Tab, Group, WindowInfo } from "../shared/types";
+export type { WindowScope } from "./input/tab-filter";
 
 export interface State {
   overlay: HTMLElement | null;
+  allTabs: Tab[];
   currentTabs: Tab[];
   activeTabs: Tab[];
   filteredTabs: Tab[];
+  windows: WindowInfo[];
+  currentWindowId: number | null;
+  activeTabId: number | null;
+  windowScope: WindowScope;
   selectedIndex: number;
   isOverlayVisible: boolean;
   isQuickSwitchVisible: boolean;
@@ -25,10 +32,10 @@ export interface State {
     searchBox: HTMLInputElement | null;
     container: HTMLElement | null;
     searchWrap: HTMLElement | null;
-    helpText?: HTMLElement | null;
     sectionTitle?: HTMLElement | null;
     tabHint?: HTMLElement | null;
     groupsBar?: HTMLElement | null;
+    windowBar?: HTMLElement | null;
     mediaBar?: HTMLElement | null;
     noticeBar?: HTMLElement | null;
   };
@@ -64,9 +71,14 @@ export interface State {
 
 export const state: State = {
   overlay: null,
+  allTabs: [],
   currentTabs: [],
   activeTabs: [],
   filteredTabs: [],
+  windows: [],
+  currentWindowId: null,
+  activeTabId: null,
+  windowScope: "all",
   selectedIndex: 0,
   isOverlayVisible: false,
   isQuickSwitchVisible: false,
@@ -90,6 +102,7 @@ export const state: State = {
     sectionTitle: null,
     tabHint: null,
     groupsBar: null,
+    windowBar: null,
     mediaBar: null,
     noticeBar: null,
   },
