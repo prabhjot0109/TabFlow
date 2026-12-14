@@ -1,11 +1,24 @@
 import {
   applyThemeAttribute,
   subscribeThemePreference,
+  syncThemeToggleButton,
+  toggleThemePreference,
 } from "../shared/theme";
+
+const popupThemeToggleBtn = document.getElementById(
+  "popupThemeToggleBtn",
+) as HTMLButtonElement | null;
 
 subscribeThemePreference((pref) => {
   applyThemeAttribute(document.documentElement, pref);
+  syncThemeToggleButton(popupThemeToggleBtn);
 });
+
+if (popupThemeToggleBtn) {
+  popupThemeToggleBtn.addEventListener("click", () => {
+    toggleThemePreference();
+  });
+}
 
 const openFlowBtn = document.getElementById("openFlowBtn");
 if (openFlowBtn) {

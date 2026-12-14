@@ -1523,7 +1523,7 @@
   align-items: center;
   gap: 5px;
   height: 26px;
-  padding: 0 10px 0 5px;
+  padding: 0 10px 0 4px;
   border-radius: var(--radius-full);
   background: var(--bg-glass);
   border: 1px solid var(--border-subtle);
@@ -1540,8 +1540,8 @@
 }
 
 .footer-help-btn kbd {
-  min-width: 17px;
-  height: 17px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
   margin-right: 0;
   border-radius: var(--radius-full);
@@ -1791,7 +1791,7 @@ kbd {
 .history-favicon {
   width: 16px;
   height: 16px;
-  border-radius: 3px;
+  border-radius: 4px;
   flex-shrink: 0;
 }
 
@@ -1803,6 +1803,7 @@ kbd {
 .history-item.selected {
   background: var(--card-selected);
   border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .history-item-content {
@@ -1911,7 +1912,7 @@ kbd {
   min-height: 40px;
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: var(--radius-xl);
+  border-radius: 12px;
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
@@ -1941,7 +1942,7 @@ kbd {
 .command-item-icon {
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-md);
+  border-radius: 7px;
   background: var(--bg-glass);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
@@ -2087,8 +2088,10 @@ kbd {
   flex-direction: column;
   background: var(--bg-elevated);
   border: 1px solid var(--border-hover);
-  border-radius: 16px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36);
+  border-radius: 17px;
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
   overflow: hidden;
   z-index: 70;
   opacity: 0;
@@ -2101,12 +2104,16 @@ kbd {
 }
 
 .tab-flow-overlay[data-theme="light"] .shortcuts-popover {
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
 }
 
 @media (prefers-color-scheme: light) {
   .tab-flow-overlay:not([data-theme="dark"]) .shortcuts-popover {
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
+    box-shadow:
+      0 14px 32px rgba(0, 0, 0, 0.15),
+      inset 0 1px 0 rgba(255, 255, 255, 0.65);
   }
 }
 
@@ -2220,7 +2227,7 @@ kbd {
   min-height: 32px;
   padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-lg);
+  border-radius: 11px;
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;

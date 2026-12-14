@@ -11,11 +11,24 @@ import {
 import {
   applyThemeAttribute,
   subscribeThemePreference,
+  syncThemeToggleButton,
+  toggleThemePreference,
 } from "../shared/theme";
+
+const optionsThemeToggleBtn = document.getElementById(
+  "optionsThemeToggleBtn",
+) as HTMLButtonElement | null;
 
 subscribeThemePreference((pref) => {
   applyThemeAttribute(document.documentElement, pref);
+  syncThemeToggleButton(optionsThemeToggleBtn);
 });
+
+if (optionsThemeToggleBtn) {
+  optionsThemeToggleBtn.addEventListener("click", () => {
+    toggleThemePreference();
+  });
+}
 
 type ViewMode = "grid" | "list";
 type QualityTier = "PERFORMANCE" | "NORMAL" | "HIGH";
