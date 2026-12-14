@@ -17,20 +17,19 @@ import {
   buildFlowPayload,
   buildQuickSwitchPayload,
 } from "./services/tab-data";
+import { handleMessage } from "./handlers/messages";
 import {
   armOrCycleQuickSwitch,
-  handleMessage,
   isQuickSwitchAltCommand,
   sendMessageWithRetry,
   type QuickSwitchArmResult,
-} from "./handlers/messages";
-import { getCenteredPopupBounds } from "../shared/panel";
+} from "./services/content-script";
+import { popupWindowManager } from "./services/popup-windows";
 import {
   hasBroadHostAccess,
   hasBroadHostAccessSync,
   trackBroadHostAccess,
 } from "../shared/host-access";
-import type { Group, Tab, WindowInfo } from "../shared/types";
 
 const DEBUG_LOGGING = false;
 const log = (...args: unknown[]) => {
@@ -48,171 +47,6 @@ const screenshotCache = new LRUCache(
   PERF_CONFIG.MAX_CACHE_BYTES,
 );
 const SCREENSHOT_PROFILE_VERSION = 2;
-
-// Track the popup window ID to avoid duplicates
-let FlowPopupWindowId: number | null = null;
-
-// ============================================================================
-// POPUP WINDOW FALLBACK (for protected pages)
-// ============================================================================
-
-async function openFlowPopup(
-  tabsData: Tab[],
-  groupsData: Group[],
-  activeTabId: number,
-  currentWindowId?: number,
-  windows: WindowInfo[] = [],
-): Promise<void> {
-  try {
-    // Check if popup already exists and is still open
-    if (FlowPopupWindowId !== null) {
-      try {
-        const existingWindow = await chrome.windows.get(FlowPopupWindowId);
-        if (existingWindow) {
-          // Focus the existing popup
-          await chrome.windows.update(FlowPopupWindowId, { focused: true });
-
-          // If the popup is already open, treat repeated command as cycle-next
-          log("[POPUP] Sending FlowPopupCycleNext message");
-          try {
-            // Send message to all extension contexts (popup will receive it)
-            chrome.runtime.sendMessage({ action: "FlowPopupCycleNext" });
-          } catch (err) {
-            log("[POPUP] Message send error:", err);
-          }
-          return;
-        }
-      } catch {
-        // Window no longer exists, proceed to create new one
-        FlowPopupWindowId = null;
-      }
-    }
-
-    // Store tab data in session storage for the popup to retrieve
-    await chrome.storage.session.set({
-      FlowTabData: {
-        tabs: tabsData,
-        groups: groupsData,
-        activeTabId: activeTabId,
-        currentWindowId,
-        windows,
-      },
-    });
-
-    // Get the current window to position the popup
-    const currentWindow = await chrome.windows.getCurrent();
-    const popupBounds = getCenteredPopupBounds(currentWindow);
-
-    // Create popup window
-    const popupWindow = await chrome.windows.create({
-      url: chrome.runtime.getURL("src/flow/index.html"),
-      type: "popup",
-      width: popupBounds.width,
-      height: popupBounds.height,
-      left: popupBounds.left,
-      top: popupBounds.top,
-      focused: true,
-    });
-
-    if (popupWindow?.id) {
-      FlowPopupWindowId = popupWindow.id;
-
-      // Listen for window close to reset the ID
-      const handleWindowRemoved = (windowId: number) => {
-        if (windowId === FlowPopupWindowId) {
-          FlowPopupWindowId = null;
-          chrome.windows.onRemoved.removeListener(handleWindowRemoved);
-        }
-      };
-      chrome.windows.onRemoved.addListener(handleWindowRemoved);
-    }
-
-    log("[POPUP] Flow popup window created");
-  } catch (error) {
-    console.error("[POPUP] Failed to create Flow popup:", error);
-  }
-}
-
-// Track the quick switch popup window ID to avoid duplicates
-let QuickSwitchPopupWindowId: number | null = null;
-
-async function openQuickSwitchPopup(
-  tabsData: Tab[],
-  groupsData: Group[],
-  activeTabId: number,
-  invokedViaAltShortcut = true,
-): Promise<void> {
-  try {
-    // Check if popup already exists and is still open
-    if (QuickSwitchPopupWindowId !== null) {
-      try {
-        const existingWindow = await chrome.windows.get(
-          QuickSwitchPopupWindowId,
-        );
-        if (existingWindow) {
-          // Focus the existing popup
-          await chrome.windows.update(QuickSwitchPopupWindowId, {
-            focused: true,
-          });
-
-          // If the popup is already open, treat repeated command as cycle-next
-          log("[QUICK SWITCH] Sending QuickSwitchPopupCycleNext message");
-          try {
-            chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
-          } catch (err) {
-            log("[QUICK SWITCH] Message send error:", err);
-          }
-          return;
-        }
-      } catch {
-        // Window no longer exists, proceed to create new one
-        QuickSwitchPopupWindowId = null;
-      }
-    }
-
-    // Store tab data in session storage for the popup to retrieve
-    await chrome.storage.session.set({
-      QuickSwitchTabData: {
-        tabs: tabsData,
-        groups: groupsData,
-        activeTabId: activeTabId,
-        invokedViaAltShortcut,
-      },
-    });
-
-    // Get the current window to position the popup
-    const currentWindow = await chrome.windows.getCurrent();
-    const popupBounds = getCenteredPopupBounds(currentWindow);
-
-    // Create popup window with quick switch page
-    const popupWindow = await chrome.windows.create({
-      url: chrome.runtime.getURL("src/quick-switch/index.html"),
-      type: "popup",
-      width: popupBounds.width,
-      height: popupBounds.height,
-      left: popupBounds.left,
-      top: popupBounds.top,
-      focused: true,
-    });
-
-    if (popupWindow?.id) {
-      QuickSwitchPopupWindowId = popupWindow.id;
-
-      // Listen for window close to reset the ID
-      const handleWindowRemoved = (windowId: number) => {
-        if (windowId === QuickSwitchPopupWindowId) {
-          QuickSwitchPopupWindowId = null;
-          chrome.windows.onRemoved.removeListener(handleWindowRemoved);
-        }
-      };
-      chrome.windows.onRemoved.addListener(handleWindowRemoved);
-    }
-
-    log("[POPUP] Quick Switch popup window created");
-  } catch (error) {
-    console.error("[POPUP] Failed to create Quick Switch popup:", error);
-  }
-}
 
 // ============================================================================
 // INITIALIZATION
@@ -245,7 +79,10 @@ async function bootstrapOpenMediaTabs(): Promise<void> {
   }
 }
 
-async function syncMediaScriptRegistration(hasAccess: boolean): Promise<void> {
+async function syncMediaScriptRegistration(
+  hasAccess: boolean,
+  options: { bootstrapExisting?: boolean } = {},
+): Promise<void> {
   if (typeof chrome === "undefined" || !chrome.scripting) return;
 
   try {
@@ -262,7 +99,8 @@ async function syncMediaScriptRegistration(hasAccess: boolean): Promise<void> {
       return;
     }
 
-    if (existing.length === 0) {
+    const newlyRegistered = existing.length === 0;
+    if (newlyRegistered) {
       await chrome.scripting.registerContentScripts([
         {
           id: MEDIA_OBSERVER_SCRIPT_ID,
@@ -275,7 +113,12 @@ async function syncMediaScriptRegistration(hasAccess: boolean): Promise<void> {
       ]);
     }
 
-    void bootstrapOpenMediaTabs();
+    // Only bootstrap open tabs when newly registering for this browser session
+    // or when host access was just granted — avoids re-injecting every tab on
+    // routine MV3 service-worker wakeups.
+    if (newlyRegistered || options.bootstrapExisting) {
+      void bootstrapOpenMediaTabs();
+    }
   } catch (error) {
     console.debug("[MEDIA] Failed to sync dynamic media script:", error);
   }
@@ -308,13 +151,18 @@ async function initialize(): Promise<void> {
   await syncMediaScriptRegistration(hasBroadHostAccessSync());
 
   if (typeof chrome !== "undefined" && chrome.permissions) {
-    const handlePermissionChange = () => {
+    chrome.permissions.onAdded.addListener((added) => {
+      if (!added.origins?.length) return;
+      void hasBroadHostAccess().then((granted) => {
+        void syncMediaScriptRegistration(granted, { bootstrapExisting: granted });
+      });
+    });
+    chrome.permissions.onRemoved.addListener((removed) => {
+      if (!removed.origins?.length) return;
       void hasBroadHostAccess().then((granted) => {
         void syncMediaScriptRegistration(granted);
       });
-    };
-    chrome.permissions.onAdded.addListener(handlePermissionChange);
-    chrome.permissions.onRemoved.addListener(handlePermissionChange);
+    });
   }
 
   // Initialize tabs after a short delay
@@ -614,26 +462,10 @@ async function handleShowTabFlow(): Promise<void> {
   const startTime = performance.now();
 
   try {
-    // If the protected-page fallback popup is currently focused, the command
-    // should cycle selection inside that popup (matching the in-page overlay
-    // behavior) instead of attempting to inject into the popup tab.
-    try {
-      const currentWindow = await chrome.windows.getCurrent();
-      const [currentActiveTab] = await chrome.tabs.query({
-        active: true,
-        windowId: currentWindow.id,
-      });
-
-      const FlowUrl = chrome.runtime.getURL("src/flow/index.html");
-      if (
-        currentWindow?.type === "popup" &&
-        currentActiveTab?.url === FlowUrl
-      ) {
-        chrome.runtime.sendMessage({ action: "FlowPopupCycleNext" });
-        return;
-      }
-    } catch {
-      // Ignore detection errors and proceed with normal flow
+    // If the protected-page fallback popup is currently open/focused, cycle
+    // selection inside that popup instead of trying to inject into it.
+    if (await popupWindowManager.cycleIfOpen("flow")) {
+      return;
     }
 
     const currentWindow = await chrome.windows.getLastFocused({
@@ -678,14 +510,13 @@ async function handleShowTabFlow(): Promise<void> {
       console.log(
         "[INJECT] Protected page detected, opening popup window fallback...",
       );
-      // Open popup window for protected pages
-      await openFlowPopup(
-        tabsData,
-        groupsData,
-        activeTab.id,
+      await popupWindowManager.openOrCycle("flow", {
+        tabs: tabsData,
+        groups: groupsData,
+        activeTabId: activeTab.id,
         currentWindowId,
         windows,
-      );
+      });
       return;
     }
 
@@ -707,13 +538,13 @@ async function handleShowTabFlow(): Promise<void> {
       console.warn(
         "[INJECT] Content script unavailable. Falling back to popup window.",
       );
-      await openFlowPopup(
-        tabsData,
-        groupsData,
-        activeTab.id,
+      await popupWindowManager.openOrCycle("flow", {
+        tabs: tabsData,
+        groups: groupsData,
+        activeTabId: activeTab.id,
         currentWindowId,
         windows,
-      );
+      });
       return;
     }
 
@@ -731,64 +562,9 @@ async function handleQuickSwitch(
 ): Promise<void> {
   beginInvocation();
 
-  // FAST PATH: If Quick Switch popup already exists, cycle selection and return
-  if (QuickSwitchPopupWindowId !== null) {
-    try {
-      const existingWindow = await chrome.windows.get(QuickSwitchPopupWindowId);
-      if (existingWindow) {
-        // Focus the existing popup
-        await chrome.windows.update(QuickSwitchPopupWindowId, {
-          focused: true,
-        });
-        // Cycle to next tab
-        log("[QUICK SWITCH] Popup exists, sending cycle message");
-        try {
-          chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
-        } catch (err) {
-          log("[QUICK SWITCH] Message send error:", err);
-        }
-        return;
-      }
-    } catch {
-      // Window no longer exists, clear the ID and continue
-      QuickSwitchPopupWindowId = null;
-    }
-  }
-
-  const quickSwitchPopupPrefix = chrome.runtime
-    .getURL("src/quick-switch/index.html")
-    .split("?")[0];
-
-  // FAST PATH: If currently focused on quick switch popup, cycle and return.
-  try {
-    if (commandTab?.url?.startsWith(quickSwitchPopupPrefix)) {
-      const win =
-        typeof commandTab.windowId === "number"
-          ? await chrome.windows.get(commandTab.windowId).catch(() => null)
-          : null;
-      if (win?.type === "popup") {
-        log("[QUICK SWITCH] Inside popup, sending cycle message");
-        chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
-        return;
-      }
-    } else if (!commandTab) {
-      const currentWindow = await chrome.windows.getCurrent();
-      const [currentActiveTab] = await chrome.tabs.query({
-        active: true,
-        windowId: currentWindow.id,
-      });
-
-      if (
-        currentWindow?.type === "popup" &&
-        currentActiveTab?.url?.startsWith(quickSwitchPopupPrefix)
-      ) {
-        log("[QUICK SWITCH] Inside popup, sending cycle message");
-        chrome.runtime.sendMessage({ action: "QuickSwitchPopupCycleNext" });
-        return;
-      }
-    }
-  } catch {
-    // Ignore detection errors and proceed with normal flow
+  // FAST PATH: If Quick Switch popup already exists or is focused, cycle and return
+  if (await popupWindowManager.cycleIfOpen("quickSwitch", commandTab)) {
+    return;
   }
 
   try {
@@ -851,12 +627,12 @@ async function handleQuickSwitch(
     // the same quick-switch overlay behavior as injected pages.
     if (!capturable || armResult === "uninjectable") {
       log("[QUICK SWITCH] Opening popup window fallback");
-      await openQuickSwitchPopup(
-        tabsData,
-        groupsData,
-        activeTab.id,
+      await popupWindowManager.openOrCycle("quickSwitch", {
+        tabs: tabsData,
+        groups: groupsData,
+        activeTabId: activeTab.id,
         invokedViaAltShortcut,
-      );
+      });
       return;
     }
 
@@ -877,12 +653,12 @@ async function handleQuickSwitch(
       console.warn(
         "[INJECT] Content script unavailable. Falling back to popup window.",
       );
-      await openQuickSwitchPopup(
-        tabsData,
-        groupsData,
-        activeTab.id,
+      await popupWindowManager.openOrCycle("quickSwitch", {
+        tabs: tabsData,
+        groups: groupsData,
+        activeTabId: activeTab.id,
         invokedViaAltShortcut,
-      );
+      });
       return;
     }
 

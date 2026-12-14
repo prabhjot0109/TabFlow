@@ -26,6 +26,8 @@ export class LRUCache {
   private currentBytes: number;
   private accessOrder: Map<number, true>;
   private storage: PersistentCacheStorage;
+  private restored = false;
+  private preReadyDeletedKeys = new Set<number>();
   public ready: Promise<void>;
 
   constructor(
@@ -61,10 +63,11 @@ export class LRUCache {
   // Restore cache from IndexedDB on startup
   private async _restoreFromStorage(): Promise<void> {
     try {
-      const keys = await this.storage.getAllKeys();
+      const [keys, values] = await Promise.all([
+        this.storage.getAllKeys(),
+        this.storage.getAll(),
+      ]);
       if (keys.length === 0) return;
-
-      const values = await this.storage.getAll();
 
       const restoredEntries: Array<[number, CacheEntry]> = [];
 
@@ -100,20 +103,27 @@ export class LRUCache {
           (b[1].lastAccessed ?? b[1].timestamp),
       );
 
+      // Preserve recency of any live captures written before restore finished.
+      const liveKeys = Array.from(this.accessOrder.keys());
+
       for (const [key, entry] of restoredEntries) {
+        if (this.cache.has(key) || this.preReadyDeletedKeys.has(key)) continue;
         this.cache.set(key, entry);
         this.currentBytes += entry.size;
         this._touch(key);
+      }
 
-        // Enforce current limits during restore so persisted caches cannot
-        // remain above runtime memory/tab budgets.
-        while (
-          (this.cache.size > this.maxTabs ||
-            this.currentBytes > this.maxBytes) &&
-          this.cache.size > 0
-        ) {
-          this._evictLRU();
+      for (const liveKey of liveKeys) {
+        if (this.cache.has(liveKey)) {
+          this._touch(liveKey);
         }
+      }
+
+      while (
+        (this.cache.size > this.maxTabs || this.currentBytes > this.maxBytes) &&
+        this.cache.size > 0
+      ) {
+        this._evictLRU();
       }
 
       console.log(
@@ -121,6 +131,9 @@ export class LRUCache {
       );
     } catch (error) {
       console.error("[CACHE] Failed to restore from storage:", error);
+    } finally {
+      this.restored = true;
+      this.preReadyDeletedKeys.clear();
     }
   }
 
@@ -192,6 +205,9 @@ export class LRUCache {
 
   // Remove specific entry
   delete(key: number): boolean {
+    if (!this.restored) {
+      this.preReadyDeletedKeys.add(key);
+    }
     if (!this.cache.has(key)) return false;
 
     const entry = this.cache.get(key);

@@ -10,7 +10,7 @@ import {
   commitPendingQuickSwitchIfScheduled,
   installQuickSwitchAltTracking,
   setQuickSwitchCloseHandler,
-} from "../content/ui/overlay";
+} from "../content/ui/quick-switch";
 import { state } from "../content/state";
 import type { Group, Tab } from "../shared/types";
 import {
@@ -55,7 +55,7 @@ function finishPopupClose(commitPromise?: Promise<void>): void {
   });
 }
 
-function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
+function setupPopupLifecycle(): void {
   const popupOpenTime = Date.now();
 
   // Debounced close — only close if the popup has been visible long enough.

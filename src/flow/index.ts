@@ -3,7 +3,8 @@
 // as injected Flow on normal websites.
 // ============================================================================
 
-import { setOverlayCloseHandler, showTabFlow } from "../content/ui/overlay";
+import { showTabFlow } from "../content/ui/overlay";
+import { setOverlayCloseHandler } from "../content/ui/shadow-host";
 import { selectNext } from "../content/input/keyboard";
 import { enforceSingleSelection } from "../content/ui/rendering";
 import { state } from "../content/state";

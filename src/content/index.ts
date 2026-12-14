@@ -1,16 +1,17 @@
 import { state } from "./state";
+import { showTabFlow } from "./ui/overlay";
 import {
-  showTabFlow,
   showQuickSwitch,
   closeQuickSwitch,
   advanceQuickSwitchSelection,
   commitPendingQuickSwitchIfScheduled,
   installQuickSwitchAltTracking,
   noteQuickSwitchInvocationStarting,
-} from "./ui/overlay";
+} from "./ui/quick-switch";
 import { selectCommandNext, selectNext } from "./input/keyboard";
 import { enforceSingleSelection } from "./ui/rendering";
-import { closeOverlay, closeShortcutsPopover } from "./actions";
+import { closeOverlay } from "./actions";
+import { closeShortcutsPopover } from "./input/command-controller";
 import { installMediaObserver } from "./media-observer";
 
 // ============================================================================

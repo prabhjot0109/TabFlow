@@ -4,12 +4,14 @@ import test from "node:test";
 import {
   cycleWindowScope,
   filterActiveTabs,
+  getInitialSelectedIndex,
   getScopedTabs,
   isCrossWindowTab,
   isTabMediaCandidate,
   shouldShowWindowToggle,
   sortTabsPinnedFirst,
 } from "../src/content/input/tab-filter.ts";
+import { getGroupColor, withAlpha } from "../src/shared/colors.ts";
 
 const windows = [
   { id: 10, label: "Current Window", shortLabel: "Win 1", isCurrent: true, tabCount: 2 },
@@ -216,4 +218,17 @@ test("sortTabsPinnedFirst keeps pinned tabs first in strip order regardless of l
     sorted.map((t) => t.id),
     [4, 2, 1, 3],
   );
+});
+
+test("getInitialSelectedIndex selects second tab when current tab is first", () => {
+  assert.equal(getInitialSelectedIndex([{ id: 10 }, { id: 20 }], 10), 1);
+  assert.equal(getInitialSelectedIndex([{ id: 10 }, { id: 20 }], 20), 0);
+  assert.equal(getInitialSelectedIndex([{ id: 10 }], 10), 0);
+  assert.equal(getInitialSelectedIndex([], 10), 0);
+});
+
+test("getGroupColor and withAlpha resolve Chrome group colors", () => {
+  assert.equal(getGroupColor("blue"), "#8ab4f8");
+  assert.equal(withAlpha("#8ab4f8", "26"), "#8ab4f826");
+  assert.equal(withAlpha("rebeccapurple", "26"), "rebeccapurple");
 });

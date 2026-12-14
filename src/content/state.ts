@@ -28,7 +28,6 @@ export interface State {
   host: HTMLElement | null;
   shadowRoot: ShadowRoot | null;
   styleElement: HTMLStyleElement | null;
-  lastFullscreenElement: HTMLElement | null; // Track fullscreen element before overlay
   domCache: {
     grid: HTMLElement | null;
     searchBox: HTMLInputElement | null;
@@ -58,11 +57,9 @@ export interface State {
   };
   lastKeyTime: number;
   keyThrottleMs: number;
-  resizeObserver: ResizeObserver | null;
   intersectionObserver: IntersectionObserver | null;
-  focusInterval: number | null; // Use number for window.setInterval
-  closeTimeout: ReturnType<typeof setTimeout> | null;
   isClosing: boolean;
+  overlaySessionId: number;
   pageLock: {
     bodyPointerEvents: string;
     bodyUserSelect: string;
@@ -121,7 +118,6 @@ export const state: State = {
   host: null,
   shadowRoot: null,
   styleElement: null,
-  lastFullscreenElement: null,
 
   // DOM cache
   domCache: {
@@ -157,11 +153,9 @@ export const state: State = {
   // Performance
   lastKeyTime: 0,
   keyThrottleMs: 16,
-  resizeObserver: null,
   intersectionObserver: null,
-  focusInterval: null,
-  closeTimeout: null,
   isClosing: false,
+  overlaySessionId: 0,
 
   // Page interaction lock (restores on close)
   pageLock: null,

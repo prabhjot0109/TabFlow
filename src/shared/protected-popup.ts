@@ -1,4 +1,4 @@
-import { ensureShadowRoot } from "../content/ui/overlay";
+import { ensureShadowRoot } from "../content/ui/shadow-host";
 import { applyPopupShellLayout } from "../content/ui/panel-layout";
 
 type CycleActionConfig = {

@@ -1,4 +1,9 @@
 import * as mediaTracker from "./media-tracker";
+import {
+  getErrorMessage,
+  isMissingHostPermissionError,
+  isProtectedInjectionError,
+} from "../utils/chrome-errors";
 
 export type MediaCommand =
   | "togglePlayPause"
@@ -60,7 +65,6 @@ function runMainWorldMediaBridge(
     const suspendedContexts = new WeakSet<AudioContext>();
     const actionHandlers = new Map<MediaSessionAction, ActionHandler>();
     let lastPausedRefs: Array<WeakRef<HTMLMediaElement>> = [];
-    let lastActionUsedMediaSession = false;
     let notifyTimer: number | null = null;
     let lastNotifiedKey = "";
 
@@ -476,7 +480,6 @@ function runMainWorldMediaBridge(
         if (pauseHandler && (playingEls.length > 0 || msState === "playing")) {
           try {
             pauseHandler({ action: "pause" });
-            lastActionUsedMediaSession = true;
             acted = true;
             await waitMs(60);
           } catch {
@@ -545,7 +548,6 @@ function runMainWorldMediaBridge(
       if (playHandler) {
         try {
           playHandler({ action: "play" });
-          lastActionUsedMediaSession = true;
           acted = true;
           await waitMs(60);
         } catch {
@@ -620,27 +622,6 @@ function runMainWorldMediaBridge(
   }
 
   return Object.assign({}, bridge.getState(tabAudible), { success: false });
-}
-
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isProtectedInjectionError(message: string): boolean {
-  return (
-    message.includes("cannot be scripted") ||
-    message.includes("Cannot access a chrome://") ||
-    message.includes("Cannot access a chrome-extension://") ||
-    (message.includes("Cannot access") && message.includes("URL"))
-  );
-}
-
-function isMissingHostPermissionError(message: string): boolean {
-  return (
-    message.includes("Extension manifest must request permission") ||
-    message.includes("Cannot access contents of the page") ||
-    message.includes("permission")
-  );
 }
 
 export async function installMediaHookInTab(tabId: number): Promise<boolean> {

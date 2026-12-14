@@ -3,7 +3,10 @@ import test from "node:test";
 
 import {
   extractSessionClosedItems,
+  getRecentlyClosedItems,
   mergeRecentlyClosedItems,
+  recordClosedTabById,
+  recordLiveTab,
   upsertTrackedClosedTab,
 } from "../src/background/services/closed-tabs.ts";
 import { formatRelativeTime } from "../src/shared/time.ts";
@@ -131,4 +134,50 @@ test("matchTabFields matches out-of-order multi-word queries across title and UR
     "github missingword",
   );
   assert.equal(miss.match, false);
+});
+
+test("concurrent recordClosedTabById calls preserve all closed tabs", async () => {
+  const sessionStore = {};
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = {
+    storage: {
+      session: {
+        async get(keys) {
+          const out = {};
+          for (const key of keys) {
+            if (key in sessionStore) out[key] = sessionStore[key];
+          }
+          return out;
+        },
+        async set(values) {
+          Object.assign(sessionStore, values);
+        },
+      },
+    },
+    sessions: {
+      async getRecentlyClosed() {
+        return [];
+      },
+    },
+  };
+
+  try {
+    recordLiveTab({ id: 101, title: "Tab One", url: "https://one.example/" });
+    recordLiveTab({ id: 102, title: "Tab Two", url: "https://two.example/" });
+    recordLiveTab({ id: 103, title: "Tab Three", url: "https://three.example/" });
+
+    await Promise.all([
+      recordClosedTabById(101),
+      recordClosedTabById(102),
+      recordClosedTabById(103),
+    ]);
+
+    const recent = await getRecentlyClosedItems(10);
+    const urls = recent.map((item) => item.url);
+    assert.ok(urls.includes("https://one.example/"));
+    assert.ok(urls.includes("https://two.example/"));
+    assert.ok(urls.includes("https://three.example/"));
+  } finally {
+    globalThis.chrome = prevChrome;
+  }
 });

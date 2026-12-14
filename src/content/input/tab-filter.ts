@@ -62,6 +62,17 @@ export function sortTabsPinnedFirst<
   });
 }
 
+export function getInitialSelectedIndex(
+  tabs: ReadonlyArray<{ id?: number }>,
+  activeTabId: number | null | undefined,
+): number {
+  if (tabs.length <= 1 || typeof activeTabId !== "number") {
+    return 0;
+  }
+  const activeIndex = tabs.findIndex((tab) => tab.id === activeTabId);
+  return activeIndex === 0 ? 1 : 0;
+}
+
 export function cycleWindowScope(
   windows: WindowInfo[],
   currentScope: WindowScope,

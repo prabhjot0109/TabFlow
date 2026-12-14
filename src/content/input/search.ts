@@ -1,28 +1,27 @@
 import { state } from "../state";
 import {
-  closeShortcutsPopover,
-  getActiveSectionTitle,
-  getCommandTargetTab,
   openOptionsPageAndClose,
-  refreshCommandPalette,
   switchToActive,
   switchToRecent,
-  syncCommandModeChrome,
-  syncDuplicatesToolbar,
-  syncGroupsToolbar,
-  syncMediaToolbar,
-  syncWindowToolbar,
 } from "../actions";
-import { filterActiveTabs, fuzzyMatch, matchTabFields } from "./tab-filter";
+import {
+  closeShortcutsPopover,
+  getCommandTargetTab,
+  refreshCommandPalette,
+  syncCommandModeChrome,
+} from "./command-controller";
+import {
+  getActiveSectionTitle,
+  syncAllToolbars,
+} from "../ui/toolbars";
+import { sendRuntimeMessage } from "../../shared/runtime-message";
+import { filterActiveTabs, matchTabFields } from "./tab-filter";
 import {
   renderLauncherEmptyState,
+  renderTabs,
   renderTabsStandard,
-  renderTabsVirtual,
   renderHistoryView,
-  shouldUseVirtualRendering,
 } from "../ui/rendering";
-
-export { fuzzyMatch };
 
 const DEBUG_LOGGING = false;
 const log = (...args: unknown[]) => {
@@ -206,80 +205,72 @@ function executeLauncherSearch(
   seq: number,
 ): void {
   state.launcherSearch.loading = true;
-  try {
-    chrome.runtime.sendMessage(
-      { action: "searchBookmarks", query, limit: 30 },
-      (response) => {
-        if (!state.isOverlayVisible || seq !== state.launcherSearch.requestSeq) {
-          return;
-        }
-        state.launcherSearch.loading = false;
-        if (
-          chrome.runtime.lastError ||
-          state.commandMode.active ||
-          state.history.active ||
-          state.webSearch.active ||
-          state.viewMode !== "active"
-        ) {
-          return;
-        }
-
-        const enabled = Boolean(response?.success && response?.enabled);
-        state.launcherSearch.enabled = enabled;
-
-        if (!enabled) {
-          if (mode === "prefix") {
-            applyLauncherDisabledEmptyState();
-          }
-          return;
-        }
-
-        const results = Array.isArray(response.results) ? response.results : [];
-        if (results.length > 0) {
-          state.launcherSearch.active = true;
-          state.launcherSearch.mode = mode;
-          state.launcherSearch.query = query;
-          state.launcherSearch.results = results;
-          state.filteredTabs = results;
-          state.selectedIndex = 0;
-
-          if (state.domCache.grid) {
-            state.domCache.grid.classList.add("search-mode");
-            state.domCache.grid.classList.remove("recent-mode");
-          }
-          if (state.domCache.sectionTitle) {
-            state.domCache.sectionTitle.textContent = getActiveSectionTitle();
-          }
-          syncWindowToolbar();
-          syncGroupsToolbar();
-          syncMediaToolbar();
-          syncDuplicatesToolbar();
-          resetGridScroll();
-          renderTabsStandard(state.filteredTabs);
-          return;
-        }
-
-        if (mode === "prefix") {
-          renderLauncherEmptyState({
-            title: query
-              ? "No matching bookmarks"
-              : "No saved bookmarks found",
-            hint: query
-              ? "Try another keyword or clear @ to return to open tabs."
-              : "Type after @ to search saved bookmarks across all folders.",
-          });
-        } else {
-          renderLauncherEmptyState({
-            title: "No matching tabs or bookmarks",
-          });
-        }
-      },
-    );
-  } catch {
-    if (seq === state.launcherSearch.requestSeq) {
-      state.launcherSearch.loading = false;
+  void sendRuntimeMessage<{
+    success?: boolean;
+    enabled?: boolean;
+    results?: typeof state.filteredTabs;
+  }>({ action: "searchBookmarks", query, limit: 30 }).then((response) => {
+    if (!state.isOverlayVisible || seq !== state.launcherSearch.requestSeq) {
+      return;
     }
-  }
+    state.launcherSearch.loading = false;
+    if (
+      !response ||
+      state.commandMode.active ||
+      state.history.active ||
+      state.webSearch.active ||
+      state.viewMode !== "active"
+    ) {
+      return;
+    }
+
+    const enabled = Boolean(response.success && response.enabled);
+    state.launcherSearch.enabled = enabled;
+
+    if (!enabled) {
+      if (mode === "prefix") {
+        applyLauncherDisabledEmptyState();
+      }
+      return;
+    }
+
+    const results = Array.isArray(response.results) ? response.results : [];
+    if (results.length > 0) {
+      state.launcherSearch.active = true;
+      state.launcherSearch.mode = mode;
+      state.launcherSearch.query = query;
+      state.launcherSearch.results = results;
+      state.filteredTabs = results;
+      state.selectedIndex = 0;
+
+      if (state.domCache.grid) {
+        state.domCache.grid.classList.add("search-mode");
+        state.domCache.grid.classList.remove("recent-mode");
+      }
+      if (state.domCache.sectionTitle) {
+        state.domCache.sectionTitle.textContent = getActiveSectionTitle();
+      }
+      syncAllToolbars();
+      resetGridScroll();
+      renderTabsStandard(state.filteredTabs);
+      return;
+    }
+
+    if (mode === "prefix") {
+      renderLauncherEmptyState({
+        title: query
+          ? "No matching bookmarks"
+          : "No saved bookmarks found",
+        hint: query
+          ? "Try another keyword or clear @ to return to open tabs."
+          : "Type after @ to search saved bookmarks across all folders.",
+      });
+    } else {
+      renderLauncherEmptyState({
+        title: "No matching tabs or bookmarks",
+      });
+    }
+  });
 }
 
 function scheduleLauncherSearch(
@@ -424,10 +415,7 @@ export function handleSearch(e: Event) {
       // This is more reliable than tracking history ourselves
       const historyData = getNavigationHistory();
       log("[Tab Flow] Navigation API history:", historyData);
-      syncWindowToolbar();
-      syncGroupsToolbar();
-      syncMediaToolbar();
-      syncDuplicatesToolbar();
+      syncAllToolbars();
       renderHistoryView(historyData);
       return;
     }
@@ -463,10 +451,7 @@ export function handleSearch(e: Event) {
       if (state.domCache.sectionTitle) {
         state.domCache.sectionTitle.textContent = "Web Search";
       }
-      syncWindowToolbar();
-      syncGroupsToolbar();
-      syncMediaToolbar();
-      syncDuplicatesToolbar();
+      syncAllToolbars();
       resetGridScroll();
       renderTabsStandard(state.filteredTabs);
       return;
@@ -488,10 +473,7 @@ export function handleSearch(e: Event) {
       if (state.domCache.sectionTitle) {
         state.domCache.sectionTitle.textContent = getActiveSectionTitle();
       }
-      syncWindowToolbar();
-      syncGroupsToolbar();
-      syncMediaToolbar();
-      syncDuplicatesToolbar();
+      syncAllToolbars();
       resetGridScroll();
 
       if (state.launcherSearch.enabled === false) {
@@ -562,10 +544,7 @@ export function handleSearch(e: Event) {
     if (state.domCache.sectionTitle) {
       state.domCache.sectionTitle.textContent = getActiveSectionTitle();
     }
-    syncWindowToolbar();
-    syncGroupsToolbar();
-    syncMediaToolbar();
-    syncDuplicatesToolbar();
+    syncAllToolbars();
 
     if (
       !query &&
@@ -580,11 +559,7 @@ export function handleSearch(e: Event) {
     }
     resetGridScroll();
 
-    if (shouldUseVirtualRendering(state.filteredTabs.length)) {
-      renderTabsVirtual(state.filteredTabs);
-    } else {
-      renderTabsStandard(state.filteredTabs);
-    }
+    renderTabs(state.filteredTabs);
 
     if (
       state.viewMode === "active" &&

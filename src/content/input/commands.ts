@@ -1,4 +1,5 @@
 import type { Group, Tab, WindowInfo } from "../../shared/types.ts";
+import { getGroupColor } from "../../shared/colors.ts";
 import {
   findDuplicateTabs,
   fuzzyMatch,
@@ -127,21 +128,6 @@ const CATEGORY_LABELS: Record<CommandCategory, string> = {
 function getEffectivePlayback(tab: Tab | null): boolean {
   if (!tab) return false;
   return Boolean(tab.isPlaying ?? tab.audible);
-}
-
-function getGroupColorHex(colorName: string): string {
-  const colors: Record<string, string> = {
-    grey: "#bdc1c6",
-    blue: "#8ab4f8",
-    red: "#f28b82",
-    yellow: "#fdd663",
-    green: "#81c995",
-    pink: "#ff8bcb",
-    purple: "#c58af9",
-    cyan: "#78d9ec",
-    orange: "#fcad70",
-  };
-  return colors[colorName] || colorName;
 }
 
 export function buildCommands(context: CommandContext): ResolvedCommand[] {
@@ -633,7 +619,7 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
           ? `Clear Group Filter: ${label}`
           : `Filter Group: ${label}`,
         badge: `${count} ${count === 1 ? "tab" : "tabs"}`,
-        groupColor: getGroupColorHex(group.color),
+        groupColor: getGroupColor(group.color),
         icon: "group",
         keywords: ["group", "filter", label.toLowerCase()],
         enabled: true,

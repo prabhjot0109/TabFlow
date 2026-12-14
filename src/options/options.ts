@@ -8,6 +8,7 @@ import {
   requestBookmarksAccess,
   revokeBookmarksAccess,
 } from "../shared/launcher-access";
+import { postRuntimeMessage } from "../shared/runtime-message";
 import {
   applyThemeAttribute,
   subscribeThemePreference,
@@ -146,12 +147,12 @@ async function saveSettings(settings: Settings) {
     QuickSwitchViewMode: settings.quickSwitchView,
   });
 
-  chrome.runtime.sendMessage({
+  postRuntimeMessage({
     action: "setQualityTier",
     tier: settings.qualityTier,
   });
 
-  chrome.runtime.sendMessage({
+  postRuntimeMessage({
     action: "updateCacheSettings",
     maxTabs: settings.cacheMaxTabs,
     maxMB: settings.cacheMaxMB,
@@ -215,73 +216,71 @@ async function displayShortcuts() {
   }
 }
 
-// Host access is a permission, not a stored setting — it is applied the moment
-// the box is toggled rather than on Save, because chrome.permissions.request
-// must run inside the user gesture that triggered it.
-function handleHostAccessToggle() {
-  const wantsAccess = ELEMENTS.hostAccess.checked;
-  const apply = wantsAccess ? requestBroadHostAccess() : revokeBroadHostAccess();
+function bindPermissionToggle(
+  checkbox: HTMLInputElement,
+  options: {
+    hasAccess: () => Promise<boolean>;
+    requestAccess: () => Promise<boolean>;
+    revokeAccess: () => Promise<boolean>;
+    grantedMessage: string;
+    declinedMessage: string;
+    removedMessage: string;
+    errorFallback: string;
+  },
+): void {
+  checkbox.addEventListener("change", () => {
+    const wantsAccess = checkbox.checked;
+    const apply = wantsAccess
+      ? options.requestAccess()
+      : options.revokeAccess();
 
-  apply
-    .then(async (succeeded) => {
-      // The user can dismiss Chrome's prompt, so trust the permission itself
-      // rather than the checkbox we just read.
-      const granted = await hasBroadHostAccess();
-      ELEMENTS.hostAccess.checked = granted;
+    apply
+      .then(async (succeeded) => {
+        // The user can dismiss Chrome's prompt, so trust the permission itself
+        // rather than the checkbox we just read.
+        const granted = await options.hasAccess();
+        checkbox.checked = granted;
 
-      if (granted) {
-        setStatus("Full previews and media control enabled.", "success");
-      } else if (wantsAccess && !succeeded) {
-        setStatus(
-          "Site access was declined. Tab Flow will keep working with previews for the current tab only.",
-          "neutral",
-        );
-      } else {
-        setStatus("Site access removed.", "neutral");
-      }
-    })
-    .catch((error: unknown) => {
-      const message =
-        error instanceof Error ? error.message : "Failed to update site access.";
-      setStatus(message, "error");
-    });
-}
-
-function handleLauncherAccessToggle() {
-  const wantsAccess = ELEMENTS.launcherAccess.checked;
-  const apply = wantsAccess
-    ? requestBookmarksAccess()
-    : revokeBookmarksAccess();
-
-  apply
-    .then(async (succeeded) => {
-      const granted = await hasBookmarksAccess();
-      ELEMENTS.launcherAccess.checked = granted;
-
-      if (granted) {
-        setStatus("Bookmarks search enabled.", "success");
-      } else if (wantsAccess && !succeeded) {
-        setStatus("Bookmarks access was declined.", "neutral");
-      } else {
-        setStatus("Bookmarks access removed.", "neutral");
-      }
-    })
-    .catch((error: unknown) => {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Failed to update bookmarks access.";
-      setStatus(message, "error");
-    });
+        if (granted) {
+          setStatus(options.grantedMessage, "success");
+        } else if (wantsAccess && !succeeded) {
+          setStatus(options.declinedMessage, "neutral");
+        } else {
+          setStatus(options.removedMessage, "neutral");
+        }
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error ? error.message : options.errorFallback;
+        setStatus(message, "error");
+      });
+  });
 }
 
 async function initialize() {
   const settings = await loadSettings();
   writeFormValues(settings);
   ELEMENTS.hostAccess.checked = await hasBroadHostAccess();
-  ELEMENTS.hostAccess.addEventListener("change", handleHostAccessToggle);
+  bindPermissionToggle(ELEMENTS.hostAccess, {
+    hasAccess: hasBroadHostAccess,
+    requestAccess: requestBroadHostAccess,
+    revokeAccess: revokeBroadHostAccess,
+    grantedMessage: "Full previews and media control enabled.",
+    declinedMessage:
+      "Site access was declined. Tab Flow will keep working with previews for the current tab only.",
+    removedMessage: "Site access removed.",
+    errorFallback: "Failed to update site access.",
+  });
   ELEMENTS.launcherAccess.checked = await hasBookmarksAccess();
-  ELEMENTS.launcherAccess.addEventListener("change", handleLauncherAccessToggle);
+  bindPermissionToggle(ELEMENTS.launcherAccess, {
+    hasAccess: hasBookmarksAccess,
+    requestAccess: requestBookmarksAccess,
+    revokeAccess: revokeBookmarksAccess,
+    grantedMessage: "Bookmarks search enabled.",
+    declinedMessage: "Bookmarks access was declined.",
+    removedMessage: "Bookmarks access removed.",
+    errorFallback: "Failed to update bookmarks access.",
+  });
   const markDirty = () => {
     setStatus("Unsaved changes.", "dirty");
   };

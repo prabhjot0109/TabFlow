@@ -19,6 +19,13 @@ const MAX_TRACKED_CLOSED_TABS = 100;
 const liveTabs = new Map<number, LiveTabSnapshot>();
 let liveTabsInitialized = false;
 let trackedClosedCache: RecentClosedItem[] | null = null;
+let closedTabsMutationQueue: Promise<void> = Promise.resolve();
+
+function enqueueClosedTabsMutation(task: () => Promise<void>): Promise<void> {
+  const run = closedTabsMutationQueue.then(task, task);
+  closedTabsMutationQueue = run.catch(() => {});
+  return run;
+}
 
 export function isTrackableClosedUrl(url: string | undefined): url is string {
   if (typeof url !== "string") return false;
@@ -187,25 +194,30 @@ export async function recordClosedTabById(tabId: number): Promise<void> {
   liveTabs.delete(tabId);
   if (!snapshot || !isTrackableClosedUrl(snapshot.url)) return;
 
-  const existing = await readTrackedClosedTabs();
-  const next = upsertTrackedClosedTab(existing, {
-    kind: "tab",
-    closedAt: Date.now(),
-    title: snapshot.title || snapshot.url,
-    url: snapshot.url,
-    favIconUrl: snapshot.favIconUrl || "",
+  await enqueueClosedTabsMutation(async () => {
+    const existing = await readTrackedClosedTabs();
+    const next = upsertTrackedClosedTab(existing, {
+      kind: "tab",
+      closedAt: Date.now(),
+      title: snapshot.title || snapshot.url,
+      url: snapshot.url,
+      favIconUrl: snapshot.favIconUrl || "",
+    });
+    await writeTrackedClosedTabs(next);
   });
-  await writeTrackedClosedTabs(next);
 }
 
 export async function removeTrackedClosedTab(url: string): Promise<void> {
   const normalized = url.trim();
   if (!normalized) return;
-  const existing = await readTrackedClosedTabs();
-  const next = existing.filter((item) => item.url !== normalized);
-  if (next.length !== existing.length) {
-    await writeTrackedClosedTabs(next);
-  }
+
+  await enqueueClosedTabsMutation(async () => {
+    const existing = await readTrackedClosedTabs();
+    const next = existing.filter((item) => item.url !== normalized);
+    if (next.length !== existing.length) {
+      await writeTrackedClosedTabs(next);
+    }
+  });
 }
 
 export async function getRecentlyClosedItems(

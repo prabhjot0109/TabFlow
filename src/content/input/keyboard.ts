@@ -1,13 +1,7 @@
 import { state } from "../state";
 import {
   closeOverlay,
-  closeShortcutsPopover,
   copyTabUrl,
-  executeCommandById,
-  executeSelectedShortcut,
-  exitCommandMode,
-  openShortcutsPopover,
-  stepShortcutsSelection,
   switchToTab,
   toggleMute,
   togglePin,
@@ -23,6 +17,14 @@ import {
   createGroup,
   cycleWindowScopeAction,
 } from "../actions";
+import {
+  closeShortcutsPopover,
+  executeCommandById,
+  executeSelectedShortcut,
+  exitCommandMode,
+  openShortcutsPopover,
+  stepShortcutsSelection,
+} from "./command-controller";
 import type { CommandId } from "./commands";
 import {
   countGridColumns,
@@ -197,6 +199,7 @@ function handleCopyShortcut(e: KeyboardEvent): boolean {
   const tab = state.filteredTabs[state.selectedIndex];
   if (!tab?.url || tab.isWebSearch) return false;
   e.preventDefault();
+  e.stopPropagation();
   void copyTabUrl(tab.url, getSelectedCardButtonByIndex(".tab-copy-btn"));
   return true;
 }
@@ -219,6 +222,7 @@ function handleMediaShortcut(e: KeyboardEvent): boolean {
   if (e.shiftKey) {
     if (key === "p") {
       e.preventDefault();
+      e.stopPropagation();
       togglePin(tab.id);
       return true;
     }
@@ -227,26 +231,31 @@ function handleMediaShortcut(e: KeyboardEvent): boolean {
 
   if (key === "g") {
     e.preventDefault();
+    e.stopPropagation();
     createGroup(tab.id);
     return true;
   }
   if (key === "p") {
     e.preventDefault();
+    e.stopPropagation();
     togglePlayPause(tab.id, getSelectedCardButton(".tab-play-btn"));
     return true;
   }
   if (key === "m") {
     e.preventDefault();
+    e.stopPropagation();
     toggleMute(tab.id, getSelectedCardButton(".tab-mute-btn"));
     return true;
   }
   if (e.key === "[" && tab.canPrev) {
     e.preventDefault();
+    e.stopPropagation();
     controlTabMedia(tab.id, "previous", getSelectedCardButton(".tab-prev-btn"));
     return true;
   }
   if (e.key === "]" && tab.canNext) {
     e.preventDefault();
+    e.stopPropagation();
     controlTabMedia(tab.id, "next", getSelectedCardButton(".tab-next-btn"));
     return true;
   }
@@ -441,6 +450,7 @@ export function handleKeyDown(e: KeyboardEvent) {
     (state.domCache.searchBox?.value.length || 0) === 0
   ) {
     e.preventDefault();
+    e.stopPropagation();
     if (state.shortcutsOpen) {
       closeShortcutsPopover({ restoreFocus: true });
     } else {
