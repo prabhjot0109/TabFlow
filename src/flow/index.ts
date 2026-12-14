@@ -3,7 +3,7 @@
 // as injected Flow on normal websites.
 // ============================================================================
 
-import { showTabFlow } from "../content/ui/overlay";
+import { setOverlayCloseHandler, showTabFlow } from "../content/ui/overlay";
 import { selectNext } from "../content/input/keyboard";
 import { enforceSingleSelection } from "../content/ui/rendering";
 import { state } from "../content/state";
@@ -23,16 +23,10 @@ type FlowPayload = {
 };
 
 function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
-  let monitor: number | undefined;
-  const cleanupAndClose = () => {
-    if (monitor !== undefined) {
-      window.clearInterval(monitor);
-      monitor = undefined;
-    }
-    closePopupWindowSoon();
-  };
+  setOverlayCloseHandler(closePopupWindowSoon);
+
   // Close once focus moves to another tab/window.
-  window.addEventListener("blur", cleanupAndClose);
+  window.addEventListener("blur", closePopupWindowSoon);
 
   // Escape should close popup window when no sub-palette is open.
   document.addEventListener(
@@ -43,22 +37,11 @@ function setupPopupLifecycle(closePopupWindowSoon: () => void): void {
         !state.shortcutsOpen &&
         !state.commandMode.active
       ) {
-        cleanupAndClose();
+        closePopupWindowSoon();
       }
     },
     true,
   );
-
-  // If the overlay is closed without blur, close popup shell too.
-  monitor = window.setInterval(() => {
-    if (!state.isOverlayVisible && !state.isClosing) {
-      if (monitor !== undefined) {
-        window.clearInterval(monitor);
-        monitor = undefined;
-      }
-      closePopupWindowSoon();
-    }
-  }, 120);
 }
 
 async function requestTabsFromBackground(): Promise<FlowPayload | null> {

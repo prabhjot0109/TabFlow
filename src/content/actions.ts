@@ -10,6 +10,7 @@ import {
   createCommandPromptIcon,
   getFaviconUrl,
   getGroupColor,
+  invalidateGridColumnCache,
   renderCommandList,
   renderShortcutsPopoverList,
   renderShortcutsPopoverShell,
@@ -21,6 +22,7 @@ import {
   getEffectivePlaybackState,
   withAlpha,
 } from "./ui/rendering";
+import { notifyOverlayClosed } from "./ui/overlay";
 import { syncPanelDensity } from "./ui/panel-layout";
 import { handleSearch } from "./input/search";
 import {
@@ -102,6 +104,7 @@ export function setLayoutViewMode(mode: "grid" | "list"): void {
 
   if (grid) {
     grid.classList.toggle("list-view", mode === "list");
+    invalidateGridColumnCache(grid);
   }
 
   if (
@@ -509,7 +512,7 @@ export function syncWindowToolbar(): void {
     ".window-scope-btn.active",
   ) as HTMLElement | null;
   activeBtn?.scrollIntoView({
-    behavior: "smooth",
+    behavior: "auto",
     block: "nearest",
     inline: "nearest",
   });
@@ -777,6 +780,7 @@ export function closeOverlay() {
 
     cleanupTabRendering();
     releaseTabPayloadState(state);
+    notifyOverlayClosed();
   } catch (error) {
     console.error("[Tab Flow] Error in closeOverlay:", error);
     // Force cleanup even on error
@@ -1581,7 +1585,7 @@ export function toggleGroupFilter(groupId: number): void {
     const activeBtn = state.domCache.groupsBar.querySelector(
       `.group-filter-btn[data-group-id="${state.selectedGroupId}"]`,
     ) as HTMLElement | null;
-    activeBtn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    activeBtn?.scrollIntoView({ behavior: "auto", block: "nearest", inline: "nearest" });
   }
 }
 
@@ -1976,9 +1980,9 @@ export function syncCommandModeChrome(
   searchRow?.classList.toggle("command-mode", isActive);
 
   if (searchIcon) {
-    const icon = isActive ? createCommandPromptIcon() : createCommandIcon("grid");
-    icon.setAttribute("width", "22");
-    icon.setAttribute("height", "22");
+    const icon = isActive ? createCommandPromptIcon() : createCommandIcon("search");
+    icon.setAttribute("width", "20");
+    icon.setAttribute("height", "20");
     searchIcon.replaceChildren(icon);
   }
 

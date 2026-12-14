@@ -30,6 +30,12 @@ import {
   applyPanelStyleContract,
   syncPanelDensity,
 } from "./panel-layout";
+import {
+  applyThemeAttribute,
+  resolveEffectiveTheme,
+  subscribeThemePreference,
+  toggleThemePreference,
+} from "../../shared/theme";
 import { createSmartSearchHandler } from "../input/search";
 import {
   handleSearchKeydown,
@@ -38,8 +44,11 @@ import {
   handleKeyUp,
 } from "../input/keyboard";
 import {
+  buildCardContextMaps,
   countGridColumns,
+  createCommandIcon,
   createTabCard,
+  invalidateGridColumnCache,
   renderTabsStandard,
   renderTabsVirtual,
   setupIntersectionObserver,
@@ -73,7 +82,7 @@ function createSvgElement(tag: string): SVGElement {
   return document.createElementNS(SVG_NS, tag);
 }
 
-function createGridIcon(size?: number): SVGSVGElement {
+function createGridIcon(): SVGSVGElement {
   const svg = createSvgElement("svg") as SVGSVGElement;
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
@@ -81,10 +90,6 @@ function createGridIcon(size?: number): SVGSVGElement {
   svg.setAttribute("stroke-width", "2");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
-  if (size) {
-    svg.setAttribute("width", String(size));
-    svg.setAttribute("height", String(size));
-  }
 
   const rects = [
     { x: "3", y: "3" },
@@ -133,6 +138,68 @@ function createListIcon(): SVGSVGElement {
   });
 
   return svg;
+}
+
+function createSunIcon(): SVGSVGElement {
+  const svg = createSvgElement("svg") as SVGSVGElement;
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+
+  const circle = createSvgElement("circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "4");
+  svg.appendChild(circle);
+
+  const rays = [
+    ["12", "2", "12", "4"],
+    ["12", "20", "12", "22"],
+    ["4.93", "4.93", "6.34", "6.34"],
+    ["17.66", "17.66", "19.07", "19.07"],
+    ["2", "12", "4", "12"],
+    ["20", "12", "22", "12"],
+    ["6.34", "17.66", "4.93", "19.07"],
+    ["19.07", "4.93", "17.66", "6.34"],
+  ];
+  for (const [x1, y1, x2, y2] of rays) {
+    const line = createSvgElement("line");
+    line.setAttribute("x1", x1);
+    line.setAttribute("y1", y1);
+    line.setAttribute("x2", x2);
+    line.setAttribute("y2", y2);
+    svg.appendChild(line);
+  }
+  return svg;
+}
+
+function createMoonIcon(): SVGSVGElement {
+  const svg = createSvgElement("svg") as SVGSVGElement;
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+
+  const path = createSvgElement("path");
+  path.setAttribute("d", "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z");
+  svg.appendChild(path);
+  return svg;
+}
+
+function syncThemeToggleButton(btn: HTMLButtonElement | null | undefined): void {
+  if (!btn) return;
+  const effective = resolveEffectiveTheme();
+  const isDark = effective === "dark";
+  const label = isDark ? "Switch to Light Theme" : "Switch to Dark Theme";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("aria-pressed", String(!isDark));
+  btn.replaceChildren(isDark ? createSunIcon() : createMoonIcon());
 }
 
 function createKbd(text: string): HTMLElement {
@@ -320,6 +387,9 @@ export function ensureShadowRoot() {
     if (!state.shadowRoot) {
       if (state.host.shadowRoot) {
         state.shadowRoot = state.host.shadowRoot;
+        // Clear stale DOM/styles left over from a previous extension load so
+        // old stylesheet rules never bleed into the freshly injected UI.
+        state.shadowRoot.textContent = "";
       } else {
         state.shadowRoot = state.host.attachShadow({ mode: "open" });
       }
@@ -385,10 +455,13 @@ export function createOverlay() {
   // this input resolves against the grid's options.
   searchBox.setAttribute("aria-controls", "tab-flow-grid");
 
-  // Logo icon instead of search icon (Tab Flow logo)
+  // Clean magnifying glass search icon (Spotlight style)
   const searchIcon = document.createElement("div");
   searchIcon.className = "search-icon";
-  searchIcon.appendChild(createGridIcon(22));
+  const initialSearchSvg = createCommandIcon("search");
+  initialSearchSvg.setAttribute("width", "20");
+  initialSearchSvg.setAttribute("height", "20");
+  searchIcon.appendChild(initialSearchSvg);
 
   // Tab hint on right side of search bar (Raycast style)
   const tabHint = document.createElement("div");
@@ -511,7 +584,14 @@ export function createOverlay() {
   helpLabel.textContent = "Shortcuts";
   commandPaletteBtn.appendChild(helpLabel);
 
+  const themeToggleBtn = document.createElement("button");
+  themeToggleBtn.type = "button";
+  themeToggleBtn.className = "theme-toggle-btn";
+  themeToggleBtn.dataset.action = "toggle-theme";
+  syncThemeToggleButton(themeToggleBtn);
+
   footerRight.appendChild(commandPaletteBtn);
+  footerRight.appendChild(themeToggleBtn);
   footerRight.appendChild(viewToggle);
 
   footerBar.appendChild(footerLeft);
@@ -654,6 +734,17 @@ export function createOverlay() {
     if (!view) return;
 
     setLayoutViewMode(view);
+  });
+
+  // Circular Light / Dark theme toggle
+  themeToggleBtn.addEventListener("click", () => {
+    toggleThemePreference();
+    searchBox.focus();
+  });
+
+  subscribeThemePreference((pref) => {
+    applyThemeAttribute(overlay, pref);
+    syncThemeToggleButton(themeToggleBtn);
   });
 
   // Footer "? Shortcuts" button & popover interactions
@@ -947,6 +1038,15 @@ let quickSwitchInvokedViaAlt = true;
 let quickSwitchRenderFrame: number | null = null;
 let quickSwitchCloseHandler: ((commitPromise?: Promise<void>) => void) | null =
   null;
+let overlayCloseHandler: (() => void) | null = null;
+
+export function setOverlayCloseHandler(handler: (() => void) | null) {
+  overlayCloseHandler = handler;
+}
+
+export function notifyOverlayClosed() {
+  overlayCloseHandler?.();
+}
 
 export function setQuickSwitchCloseHandler(
   handler: ((commitPromise?: Promise<void>) => void) | null,
@@ -1121,6 +1221,7 @@ function updateQuickSwitchViewUI() {
     "list-view",
     cachedQuickSwitchViewMode === "list"
   );
+  invalidateGridColumnCache(quickSwitchGrid);
 
   // Update toggle buttons
   const gridBtn = quickSwitchOverlay.querySelector('[data-view="grid"]');
@@ -1287,6 +1388,7 @@ function createQuickSwitchOverlay() {
 
     // Update grid class
     grid.classList.toggle("list-view", view === "list");
+    invalidateGridColumnCache(grid);
 
     // Cards bake in whether they carry a screenshot or a favicon tile, so the
     // grid class alone is not enough — they have to be rebuilt for the new
@@ -1308,6 +1410,9 @@ function createQuickSwitchOverlay() {
   // Store references
   quickSwitchOverlay = overlay;
   quickSwitchGrid = grid;
+  subscribeThemePreference((pref) => {
+    applyThemeAttribute(overlay, pref);
+  });
 
   shadowRoot.appendChild(overlay);
 }
@@ -1331,6 +1436,7 @@ function appendQuickSwitchCardRange(
 
   const fragment = document.createDocumentFragment();
   const listView = cachedQuickSwitchViewMode === "list";
+  const maps = buildCardContextMaps();
 
   for (let index = startIndex; index < endIndex; index++) {
     const tab = tabs[index];
@@ -1342,6 +1448,7 @@ function appendQuickSwitchCardRange(
       showControls: false,
       markCurrent: true,
       urlDisplay: "hostname",
+      ...maps,
     });
 
     fragment.appendChild(card);

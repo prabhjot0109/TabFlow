@@ -8,6 +8,14 @@ import {
   requestBookmarksAccess,
   revokeBookmarksAccess,
 } from "../shared/launcher-access";
+import {
+  applyThemeAttribute,
+  subscribeThemePreference,
+} from "../shared/theme";
+
+subscribeThemePreference((pref) => {
+  applyThemeAttribute(document.documentElement, pref);
+});
 
 type ViewMode = "grid" | "list";
 type QualityTier = "PERFORMANCE" | "NORMAL" | "HIGH";
@@ -50,9 +58,15 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function setStatus(message: string, isError = false) {
+function setStatus(
+  message: string,
+  tone: "neutral" | "success" | "error" | "dirty" = "neutral",
+) {
   ELEMENTS.status.textContent = message;
-  ELEMENTS.status.style.color = isError ? "#ff5d5d" : "";
+  ELEMENTS.status.classList.remove("is-success", "is-error", "is-dirty");
+  if (tone === "success") ELEMENTS.status.classList.add("is-success");
+  if (tone === "error") ELEMENTS.status.classList.add("is-error");
+  if (tone === "dirty") ELEMENTS.status.classList.add("is-dirty");
 }
 
 function readFormValues(): Settings {
@@ -136,11 +150,11 @@ async function handleSave() {
     const settings = readFormValues();
     writeFormValues(settings);
     await saveSettings(settings);
-    setStatus("Settings saved.");
+    setStatus("Settings saved.", "success");
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to save settings.";
-    setStatus(message, true);
+    setStatus(message, "error");
   }
 }
 
@@ -148,11 +162,11 @@ async function handleReset() {
   try {
     writeFormValues(DEFAULTS);
     await saveSettings(DEFAULTS);
-    setStatus("Defaults restored.");
+    setStatus("Defaults restored.", "success");
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to reset settings.";
-    setStatus(message, true);
+    setStatus(message, "error");
   }
 }
 
@@ -203,17 +217,20 @@ function handleHostAccessToggle() {
       ELEMENTS.hostAccess.checked = granted;
 
       if (granted) {
-        setStatus("Full previews and media control enabled.");
+        setStatus("Full previews and media control enabled.", "success");
       } else if (wantsAccess && !succeeded) {
-        setStatus("Site access was declined. Tab Flow will keep working with previews for the current tab only.");
+        setStatus(
+          "Site access was declined. Tab Flow will keep working with previews for the current tab only.",
+          "neutral",
+        );
       } else {
-        setStatus("Site access removed.");
+        setStatus("Site access removed.", "neutral");
       }
     })
     .catch((error: unknown) => {
       const message =
         error instanceof Error ? error.message : "Failed to update site access.";
-      setStatus(message, true);
+      setStatus(message, "error");
     });
 }
 
@@ -229,11 +246,11 @@ function handleLauncherAccessToggle() {
       ELEMENTS.launcherAccess.checked = granted;
 
       if (granted) {
-        setStatus("Bookmarks search enabled.");
+        setStatus("Bookmarks search enabled.", "success");
       } else if (wantsAccess && !succeeded) {
-        setStatus("Bookmarks access was declined.");
+        setStatus("Bookmarks access was declined.", "neutral");
       } else {
-        setStatus("Bookmarks access removed.");
+        setStatus("Bookmarks access removed.", "neutral");
       }
     })
     .catch((error: unknown) => {
@@ -241,7 +258,7 @@ function handleLauncherAccessToggle() {
         error instanceof Error
           ? error.message
           : "Failed to update bookmarks access.";
-      setStatus(message, true);
+      setStatus(message, "error");
     });
 }
 
@@ -252,6 +269,14 @@ async function initialize() {
   ELEMENTS.hostAccess.addEventListener("change", handleHostAccessToggle);
   ELEMENTS.launcherAccess.checked = await hasBookmarksAccess();
   ELEMENTS.launcherAccess.addEventListener("change", handleLauncherAccessToggle);
+  const markDirty = () => {
+    setStatus("Unsaved changes.", "dirty");
+  };
+  ELEMENTS.qualityTier.addEventListener("change", markDirty);
+  ELEMENTS.cacheMaxTabs.addEventListener("input", markDirty);
+  ELEMENTS.cacheMaxMB.addEventListener("input", markDirty);
+  ELEMENTS.tabFlowView.addEventListener("change", markDirty);
+  ELEMENTS.quickSwitchView.addEventListener("change", markDirty);
   ELEMENTS.saveBtn.addEventListener("click", handleSave);
   ELEMENTS.resetBtn.addEventListener("click", handleReset);
   ELEMENTS.configureShortcutsBtn.addEventListener("click", () => {
@@ -262,7 +287,7 @@ async function initialize() {
 
 initialize().catch((error) => {
   const message = error instanceof Error ? error.message : String(error);
-  setStatus(message, true);
+  setStatus(message, "error");
 });
 
 export {};

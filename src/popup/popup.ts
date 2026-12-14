@@ -1,3 +1,12 @@
+import {
+  applyThemeAttribute,
+  subscribeThemePreference,
+} from "../shared/theme";
+
+subscribeThemePreference((pref) => {
+  applyThemeAttribute(document.documentElement, pref);
+});
+
 const openFlowBtn = document.getElementById("openFlowBtn");
 if (openFlowBtn) {
   openFlowBtn.addEventListener("click", () => {

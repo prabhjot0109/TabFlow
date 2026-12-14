@@ -21,13 +21,65 @@ const log = (...args: unknown[]) => {
 
 const VIRTUAL_RENDER_THRESHOLD = 50;
 const VIRTUAL_ROW_HEIGHT = 48;
-const VIRTUAL_ROW_GAP = 10;
+const VIRTUAL_ROW_GAP = 6;
 const VIRTUAL_LIST_PADDING_TOP = 8;
 const VIRTUAL_LIST_PADDING_BOTTOM = 12;
 const VIRTUAL_SPACER_CLASS = "virtual-list-spacer";
 let virtualScrollGrid: HTMLElement | null = null;
 let virtualScrollFrame = 0;
 let lastVirtualTabsRef: Tab[] | null = null;
+let lastSelectedCardEl: HTMLElement | null = null;
+let lastRenderedLayoutSignature: string | null = null;
+
+// Cached base URL for Chrome's /_favicon/ endpoint (avoids per-card URL parsing).
+let cachedFaviconBaseUrl: string | null | undefined;
+function getFaviconBaseUrl(): string | null {
+  if (cachedFaviconBaseUrl !== undefined) return cachedFaviconBaseUrl;
+  try {
+    cachedFaviconBaseUrl = chrome.runtime.getURL("/_favicon/");
+  } catch {
+    cachedFaviconBaseUrl = null;
+  }
+  return cachedFaviconBaseUrl;
+}
+
+// Cached grid column counts maintained via ResizeObserver to avoid
+// calling getComputedStyle() on every ArrowUp/ArrowDown keypress.
+const gridColumnCache = new WeakMap<HTMLElement, number>();
+const gridColumnObservers = new WeakMap<HTMLElement, ResizeObserver>();
+
+export function invalidateGridColumnCache(grid: HTMLElement | null): void {
+  if (grid) {
+    gridColumnCache.delete(grid);
+  }
+}
+
+function observeGridColumns(grid: HTMLElement): void {
+  if (gridColumnObservers.has(grid) || typeof ResizeObserver === "undefined") {
+    return;
+  }
+  const observer = new ResizeObserver(() => {
+    gridColumnCache.delete(grid);
+  });
+  observer.observe(grid);
+  gridColumnObservers.set(grid, observer);
+}
+
+function getLayoutSignature(grid: HTMLElement): string {
+  if (grid.classList.contains("command-mode")) return "command";
+  if (grid.classList.contains("recent-mode")) return "recent";
+  if (grid.classList.contains("search-mode")) return "search";
+  if (grid.classList.contains("list-view")) return "list";
+  return "grid";
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  } catch {
+    return false;
+  }
+}
 
 function isListLayout(): boolean {
   const grid = state.domCache.grid;
@@ -44,13 +96,9 @@ function isListLayout(): boolean {
 // ============================================================================
 export function getFaviconUrl(url?: string, fallbackUrl?: string, size: number = 32): string | null {
   if (url) {
-    try {
-      const favUrl = new URL(chrome.runtime.getURL("/_favicon/"));
-      favUrl.searchParams.set("pageUrl", url);
-      favUrl.searchParams.set("size", size.toString());
-      return favUrl.toString();
-    } catch {
-      // Ignore
+    const base = getFaviconBaseUrl();
+    if (base) {
+      return `${base}?pageUrl=${encodeURIComponent(url)}&size=${size}`;
     }
   }
   return fallbackUrl || null;
@@ -66,9 +114,15 @@ export function countGridColumns(
   grid: HTMLElement | null,
   isSingleColumn: boolean,
 ): number {
-  if (!grid) return 1;
-  if (isSingleColumn) return 1;
+  if (!grid || isSingleColumn) return 1;
 
+  observeGridColumns(grid);
+  const cached = gridColumnCache.get(grid);
+  if (typeof cached === "number") {
+    return cached;
+  }
+
+  let columns = 1;
   // The computed value resolves the auto-fill track list to real columns.
   try {
     const template = window
@@ -76,7 +130,9 @@ export function countGridColumns(
       .getPropertyValue("grid-template-columns")
       .trim();
     if (template && template !== "none") {
-      return Math.max(1, template.split(/\s+/).length);
+      columns = Math.max(1, template.split(/\s+/).length);
+      gridColumnCache.set(grid, columns);
+      return columns;
     }
   } catch {
     // Fall through to measuring.
@@ -88,15 +144,20 @@ export function countGridColumns(
     if (children.length > 1) {
       const firstTop = children[0].offsetTop;
       for (let i = 1; i < children.length; i++) {
-        if (children[i].offsetTop > firstTop) return i;
+        if (children[i].offsetTop > firstTop) {
+          columns = i;
+          gridColumnCache.set(grid, columns);
+          return columns;
+        }
       }
-      return children.length; // Everything is on one row.
+      columns = children.length; // Everything is on one row.
     }
   } catch {
     // Fall through to the single-column default.
   }
 
-  return 1;
+  gridColumnCache.set(grid, columns);
+  return columns;
 }
 
 function hostnameOf(url: string): string {
@@ -347,8 +408,42 @@ export function createCommandPromptIcon(): SVGSVGElement {
   const svg = createSVGTemplate([
     { tag: "polyline", attrs: { points: "9 6 16 12 9 18" } },
   ]);
-  svg.setAttribute("width", "22");
-  svg.setAttribute("height", "22");
+  svg.setAttribute("width", "20");
+  svg.setAttribute("height", "20");
+  return svg;
+}
+
+function createGoogleLogoIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg") as SVGSVGElement;
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "web-search-google-icon");
+  svg.setAttribute("aria-hidden", "true");
+
+  const paths: Array<{ d: string; fill: string }> = [
+    {
+      d: "M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z",
+      fill: "#4285F4",
+    },
+    {
+      d: "M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z",
+      fill: "#34A853",
+    },
+    {
+      d: "M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z",
+      fill: "#FBBC05",
+    },
+    {
+      d: "M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z",
+      fill: "#EA4335",
+    },
+  ];
+
+  for (const { d, fill } of paths) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", fill);
+    svg.appendChild(path);
+  }
   return svg;
 }
 
@@ -451,15 +546,22 @@ export function renderTabsStandard(tabs: Tab[]) {
   const container = state.domCache.container;
   if (!grid) return;
 
-  // Capture grid state before modification
-  const captured = captureGridState(grid);
+  const nextLayoutSignature = getLayoutSignature(grid);
+  const canAnimateFlip =
+    lastRenderedLayoutSignature === nextLayoutSignature &&
+    !prefersReducedMotion();
+
+  // Capture grid state before modification (only when layout stays consistent)
+  const captured = canAnimateFlip ? captureGridState(grid) : null;
 
   // Clear grid and reset virtual list mode
   detachVirtualScroll(grid);
   lastVirtualTabsRef = null;
-  grid.innerHTML = "";
+  lastSelectedCardEl = null;
+  grid.textContent = "";
   grid.classList.remove("virtual-list", "command-mode");
   grid.style.minHeight = "";
+  invalidateGridColumnCache(grid);
 
   // ARIA accessibility: set listbox role for screen readers
   grid.setAttribute("role", "listbox");
@@ -478,17 +580,20 @@ export function renderTabsStandard(tabs: Tab[]) {
     }
     grid.appendChild(emptyMsg);
     syncOverlayDensity(container, grid, 0);
-    applyGridFLIP(grid, captured);
+    lastRenderedLayoutSignature = nextLayoutSignature;
+    if (captured) applyGridFLIP(grid, captured);
     return;
   }
 
   // Use DocumentFragment for batched DOM updates
   const fragment = document.createDocumentFragment();
   const resolveDuplicateRole = getDuplicateRoleResolver();
+  const maps = buildCardContextMaps();
 
   tabs.forEach((tab: Tab, index: number) => {
     const tabCard = createTabCard(tab, index, {
       duplicateRole: resolveDuplicateRole?.(tab),
+      ...maps,
     });
     tabCard.dataset.tabIndex = String(index);
     fragment.appendChild(tabCard);
@@ -501,7 +606,8 @@ export function renderTabsStandard(tabs: Tab[]) {
   enforceSingleSelection(false);
 
   // Apply FLIP transitions
-  applyGridFLIP(grid, captured);
+  lastRenderedLayoutSignature = nextLayoutSignature;
+  if (captured) applyGridFLIP(grid, captured);
 
   // Load screenshots deferred beyond the initial ±10 window
   setupIntersectionObserver();
@@ -522,6 +628,7 @@ export function renderTabsVirtual(tabs: Tab[]) {
   grid.classList.remove("command-mode");
   grid.classList.add("virtual-list");
   attachVirtualScroll(grid);
+  lastRenderedLayoutSignature = "virtual";
 
   // ARIA accessibility: set listbox role for screen readers
   grid.setAttribute("role", "listbox");
@@ -529,7 +636,8 @@ export function renderTabsVirtual(tabs: Tab[]) {
 
   if (tabs.length === 0) {
     lastVirtualTabsRef = null;
-    grid.innerHTML = "";
+    lastSelectedCardEl = null;
+    grid.textContent = "";
     grid.style.minHeight = "";
     const emptyMsg = document.createElement("div");
     emptyMsg.className = "tab-flow-empty";
@@ -567,26 +675,29 @@ export function renderTabsVirtual(tabs: Tab[]) {
   // Create placeholder for scrolling
   const totalHeight = getVirtualListHeight(tabs.length);
   grid.style.minHeight = "";
-  syncVirtualSpacer(grid, totalHeight);
 
   if (!didRangeChange) {
+    syncVirtualSpacer(grid, totalHeight);
     setupIntersectionObserver();
     enforceSingleSelection(false);
     return;
   }
 
   // Clear grid only after we know the render window changed.
-  grid.innerHTML = "";
+  lastSelectedCardEl = null;
+  grid.textContent = "";
   syncVirtualSpacer(grid, totalHeight);
 
   // Render only visible tabs
   const fragment = document.createDocumentFragment();
   const resolveDuplicateRole = getDuplicateRoleResolver();
+  const maps = buildCardContextMaps();
 
   for (let i = startIndex; i < endIndex; i++) {
     const tab = tabs[i];
     const tabCard = createTabCard(tab, i, {
       duplicateRole: resolveDuplicateRole?.(tab),
+      ...maps,
     });
 
     // Position absolutely for virtual scrolling
@@ -625,6 +736,24 @@ export interface TabCardOptions {
   urlDisplay?: "full" | "hostname";
   // Shown in Duplicates filter to distinguish the preserved copy from extra copies.
   duplicateRole?: "current" | "keep" | "extra";
+  // Optional pre-indexed maps for O(1) group/window lookup across a render pass.
+  groupMap?: Map<number, (typeof state.groups)[number]>;
+  windowMap?: Map<number, (typeof state.windows)[number]>;
+}
+
+export function buildCardContextMaps(): {
+  groupMap: Map<number, (typeof state.groups)[number]>;
+  windowMap: Map<number, (typeof state.windows)[number]>;
+} {
+  const groupMap = new Map<number, (typeof state.groups)[number]>();
+  for (const g of state.groups) {
+    groupMap.set(g.id, g);
+  }
+  const windowMap = new Map<number, (typeof state.windows)[number]>();
+  for (const w of state.windows) {
+    windowMap.set(w.id, w);
+  }
+  return { groupMap, windowMap };
 }
 
 export function createTabCard(
@@ -636,6 +765,8 @@ export function createTabCard(
     showControls = true,
     markCurrent = false,
     urlDisplay = "full",
+    groupMap,
+    windowMap,
   } = options;
   // Clone template (much faster than creating elements individually)
   const fragment = TAB_CARD_TEMPLATE.content.cloneNode(
@@ -719,7 +850,9 @@ export function createTabCard(
   let groupColor: string | null = null;
   let groupTitle: string | null = null;
   if (tab.groupId && tab.groupId !== -1 && state.groups) {
-    const group = state.groups.find((g) => g.id === tab.groupId);
+    const group = groupMap
+      ? groupMap.get(tab.groupId)
+      : state.groups.find((g) => g.id === tab.groupId);
     if (group) {
       groupColor = getGroupColor(group.color);
       groupTitle = group.title || "Group";
@@ -781,10 +914,19 @@ export function createTabCard(
     urlEl.textContent = hostnameOf(tabUrl);
     urlEl.title = tabUrl;
     urlEl.style.display = "";
-  } else if (hasValidScreenshot) {
+  } else if (hasValidScreenshot || isListView || isRecentItem || tab.source) {
     urlEl.textContent = tabUrl;
     urlEl.title = tabUrl;
     urlEl.style.display = "";
+  } else if (tabUrl && !tab.isWebSearch) {
+    // Grid cards without screenshots show the clean hostname so tabs remain
+    // scannable at a glance without repeating full paths.
+    const host = hostnameOf(tabUrl);
+    if (host) {
+      urlEl.textContent = host;
+      urlEl.title = tabUrl;
+      urlEl.style.display = "";
+    }
   }
 
   // Group pill
@@ -826,7 +968,10 @@ export function createTabCard(
     const badge = document.createElement("span");
     badge.className = "window-badge";
     badge.textContent = windowBadgeText;
-    const winInfo = state.windows.find((w) => w.id === tab.windowId);
+    const winInfo =
+      typeof tab.windowId === "number" && windowMap
+        ? windowMap.get(tab.windowId)
+        : state.windows.find((w) => w.id === tab.windowId);
     badge.title = winInfo
       ? `Open in ${winInfo.label}`
       : `Open in ${windowBadgeText}`;
@@ -977,6 +1122,12 @@ export function createFaviconTile(tab: Tab): HTMLElement {
   ) as HTMLImageElement;
   const letter = faviconTile.querySelector(".favicon-letter") as HTMLElement;
 
+  if (tab.isWebSearch) {
+    favicon.style.display = "none";
+    faviconTile.appendChild(createGoogleLogoIcon());
+    return faviconTile;
+  }
+
   const faviconUrl = getFaviconUrl(tab.url, tab.favIconUrl, 32);
 
   if (faviconUrl) {
@@ -999,19 +1150,32 @@ export function enforceSingleSelection(scrollIntoView: boolean) {
   try {
     const grid = state.domCache.grid;
     if (!grid) return;
-    // Remove any stale selections currently in DOM
-    const selectedEls = grid.querySelectorAll(".tab-card.selected");
-    selectedEls.forEach((el) => {
-      el.classList.remove("selected");
-      el.setAttribute("aria-selected", "false");
-    });
-    // Apply selection to the current index if present in DOM
+
     const target = grid.querySelector(
       `.tab-card[data-tab-index="${state.selectedIndex}"]`
-    );
-    if (!target) return;
+    ) as HTMLElement | null;
+
+    if (lastSelectedCardEl && lastSelectedCardEl !== target) {
+      lastSelectedCardEl.classList.remove("selected");
+      lastSelectedCardEl.setAttribute("aria-selected", "false");
+    } else if (!lastSelectedCardEl) {
+      const stale = grid.querySelectorAll(".tab-card.selected");
+      stale.forEach((el) => {
+        if (el !== target) {
+          el.classList.remove("selected");
+          el.setAttribute("aria-selected", "false");
+        }
+      });
+    }
+
+    if (!target) {
+      lastSelectedCardEl = null;
+      return;
+    }
+
     target.classList.add("selected");
     target.setAttribute("aria-selected", "true");
+    lastSelectedCardEl = target;
 
     // aria-activedescendant has to sit on the element that actually holds DOM
     // focus, which is the search box — the grid never receives focus in this
@@ -1023,12 +1187,10 @@ export function enforceSingleSelection(scrollIntoView: boolean) {
     );
 
     if (scrollIntoView) {
-      requestAnimationFrame(() => {
-        target.scrollIntoView({
-          behavior: "smooth",
-          block: "nearest",
-          inline: "nearest",
-        });
+      target.scrollIntoView({
+        behavior: "auto",
+        block: "nearest",
+        inline: "nearest",
       });
     }
   } catch (error) {
@@ -1098,6 +1260,8 @@ export function cleanupTabRendering() {
   const grid = state.domCache.grid;
   detachVirtualScroll(grid ?? undefined);
   lastVirtualTabsRef = null;
+  lastSelectedCardEl = null;
+  lastRenderedLayoutSignature = null;
 
   if (!grid) return;
 
@@ -1120,7 +1284,9 @@ export function renderHistoryView(historyData: {
 
   detachVirtualScroll(grid);
   lastVirtualTabsRef = null;
-  grid.innerHTML = "";
+  lastSelectedCardEl = null;
+  lastRenderedLayoutSignature = "history";
+  grid.textContent = "";
   grid.style.minHeight = "";
   grid.className = "tab-flow-grid search-mode"; // Reuse search-mode for column layout
 
@@ -1785,12 +1951,10 @@ export function updateCommandSelection(scrollIntoView = true): void {
   );
 
   if (scrollIntoView) {
-    requestAnimationFrame(() => {
-      target.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "nearest",
-      });
+    target.scrollIntoView({
+      behavior: "auto",
+      block: "nearest",
+      inline: "nearest",
     });
   }
 }
@@ -1805,6 +1969,8 @@ export function renderCommandList(
 
   detachVirtualScroll(grid);
   lastVirtualTabsRef = null;
+  lastSelectedCardEl = null;
+  lastRenderedLayoutSignature = "command";
   grid.textContent = "";
   grid.style.minHeight = "";
   grid.classList.remove("virtual-list", "recent-mode", "search-mode");
@@ -2030,12 +2196,10 @@ export function updateShortcutsSelection(scrollIntoView = true): void {
   searchInput?.setAttribute("aria-activedescendant", target.id);
 
   if (scrollIntoView) {
-    requestAnimationFrame(() => {
-      target.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "nearest",
-      });
+    target.scrollIntoView({
+      behavior: "auto",
+      block: "nearest",
+      inline: "nearest",
     });
   }
 }

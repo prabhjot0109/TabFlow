@@ -1,38 +1,58 @@
 :root {
-  --bg: #161618;
-  --surface: rgba(255, 255, 255, 0.05);
-  --surface-hover: rgba(255, 255, 255, 0.1);
-  --card: rgba(255, 255, 255, 0.08);
-  --text: #f4f4f6;
-  --text-secondary: #d4d4da;
-  --muted: #8e8e93;
+  color-scheme: dark;
+  --bg: #1c1c1e;
+  --surface: rgba(255, 255, 255, 0.055);
+  --surface-hover: rgba(255, 255, 255, 0.105);
+  --text: #f5f5f7;
+  --text-secondary: #d1d1d6;
+  --muted: #98989d;
   --border: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.22);
-  --primary-bg: #ffffff;
-  --primary-text: #111113;
-  --primary-hover: #e8e8ec;
-  --kbd-bg: rgba(30, 30, 34, 0.95);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --accent: #f5f5f7;
+  --primary-bg: #f5f5f7;
+  --primary-text: #1c1c1e;
+  --primary-hover: #e5e5ea;
+  --kbd-bg: rgba(34, 34, 37, 0.94);
   --kbd-border: rgba(255, 255, 255, 0.18);
-  --radius-lg: 12px;
-  --radius-md: 9px;
+  --radius-lg: 16px;
+  --radius-md: 11px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #e8e8ec;
+  --surface: #f2f2f5;
+  --surface-hover: #e1e1e6;
+  --text: #1d1d1f;
+  --text-secondary: #3a3a3c;
+  --muted: #5c5c61;
+  --border: rgba(0, 0, 0, 0.1);
+  --border-strong: rgba(0, 0, 0, 0.2);
+  --accent: #1d1d1f;
+  --primary-bg: #1d1d1f;
+  --primary-text: #f5f5f7;
+  --primary-hover: #323236;
+  --kbd-bg: #e8e8ec;
+  --kbd-border: rgba(0, 0, 0, 0.15);
 }
 
 @media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f5f5f7;
-    --surface: rgba(0, 0, 0, 0.035);
-    --surface-hover: rgba(0, 0, 0, 0.07);
-    --card: #ffffff;
-    --text: #111113;
-    --text-secondary: #3c3c43;
-    --muted: #5a5a60;
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #e8e8ec;
+    --surface: #f2f2f5;
+    --surface-hover: #e1e1e6;
+    --text: #1d1d1f;
+    --text-secondary: #3a3a3c;
+    --muted: #5c5c61;
     --border: rgba(0, 0, 0, 0.1);
     --border-strong: rgba(0, 0, 0, 0.2);
-    --primary-bg: #161618;
-    --primary-text: #ffffff;
-    --primary-hover: #2c2c30;
-    --kbd-bg: #ffffff;
-    --kbd-border: rgba(0, 0, 0, 0.16);
+    --accent: #1d1d1f;
+    --primary-bg: #1d1d1f;
+    --primary-text: #f5f5f7;
+    --primary-hover: #323236;
+    --kbd-bg: #e8e8ec;
+    --kbd-border: rgba(0, 0, 0, 0.15);
   }
 }
 
@@ -71,14 +91,14 @@ body {
 .brand-text h1 {
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   line-height: 1.2;
 }
 
 .brand-sub {
   font-size: 11px;
   color: var(--muted);
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .launch-actions {
@@ -126,8 +146,8 @@ body {
 }
 
 .launch-btn.primary kbd {
-  background: rgba(128, 128, 136, 0.22);
-  border-color: rgba(128, 128, 136, 0.35);
+  background: rgba(128, 128, 132, 0.2);
+  border-color: rgba(128, 128, 132, 0.34);
   color: var(--primary-text);
 }
 
@@ -135,7 +155,7 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 10px 12px;
+  padding: 11px 12px;
 }
 
 .section-title {
@@ -186,7 +206,7 @@ kbd {
   padding: 0 5px;
   background: var(--kbd-bg);
   border: 1px solid var(--kbd-border);
-  border-radius: 5px;
+  border-radius: 6px;
   font-family: inherit;
   font-size: 10px;
   font-weight: 600;
@@ -224,6 +244,6 @@ kbd {
 
 .launch-btn:focus-visible,
 .settings-btn:focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

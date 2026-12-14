@@ -9,74 +9,73 @@
   <body>
     <main class="options" aria-labelledby="options-title">
       <header class="options-header">
-        <div class="title-wrap">
-          <h1 id="options-title">Tab Flow Settings</h1>
-          <p class="subtitle">Control performance and default views.</p>
+        <div class="brand">
+          <img src="../../icons/icon48.png" class="logo" alt="" />
+          <div class="title-wrap">
+            <h1 id="options-title">Tab Flow Settings</h1>
+            <p class="subtitle">Privacy permissions, preview quality, and default layouts.</p>
+          </div>
         </div>
       </header>
 
       <section class="card" aria-labelledby="access-title">
         <div class="card-header">
-          <h2 id="access-title">Full Previews &amp; Media Control</h2>
-          <p>
-            Optional. Tab Flow works without this, but can only preview the tab
-            you opened the switcher from, and can only control media on that tab.
-          </p>
+          <h2 id="access-title">Permissions &amp; Privacy</h2>
+          <p>Optional capabilities apply immediately when toggled. All data stays local on your device.</p>
         </div>
-        <div class="field">
-          <label class="checkbox-field" for="hostAccess">
-            <input id="hostAccess" name="hostAccess" type="checkbox" />
-            <span>Allow Tab Flow to access all sites</span>
+
+        <div class="toggle-list">
+          <label class="toggle-row" for="hostAccess">
+            <span class="toggle-copy">
+              <span class="toggle-title">Full tab previews &amp; media control</span>
+              <span class="toggle-desc">
+                Captures previews as you switch tabs and lets you play/pause media on any tab. Without this, Tab Flow only previews and controls the tab you invoke it from.
+              </span>
+            </span>
+            <input
+              id="hostAccess"
+              name="hostAccess"
+              type="checkbox"
+              class="toggle-switch"
+              role="switch"
+            />
           </label>
-          <small>
-            Grants previews for every tab as you visit it, and play/pause on any
-            tab. Nothing is uploaded — screenshots stay in local storage. You can
-            turn this off at any time.
-          </small>
-        </div>
-      </section>
 
-      <section class="card" aria-labelledby="launcher-access-title">
-        <div class="card-header">
-          <h2 id="launcher-access-title">Bookmarks Search</h2>
-          <p>
-            Optional. Search your entire saved bookmark tree directly in Tab Flow
-            when no open tab matches, or anytime with <code>@</code>.
-          </p>
-        </div>
-        <div class="field">
-          <label class="checkbox-field" for="launcherAccess">
-            <input id="launcherAccess" name="launcherAccess" type="checkbox" />
-            <span>Allow Tab Flow to search saved bookmarks</span>
+          <label class="toggle-row" for="launcherAccess">
+            <span class="toggle-copy">
+              <span class="toggle-title">Saved bookmarks search</span>
+              <span class="toggle-desc">
+                Search your saved bookmark tree when no open tab matches, or anytime by typing <code>@</code>. Never requests browsing history.
+              </span>
+            </span>
+            <input
+              id="launcherAccess"
+              name="launcherAccess"
+              type="checkbox"
+              class="toggle-switch"
+              role="switch"
+            />
           </label>
-          <small>
-            All lookups stay local on your device and never request browsing
-            history. You can turn this off at any time.
-          </small>
         </div>
       </section>
 
-      <section class="card" aria-labelledby="quality-title">
+      <section class="card" aria-labelledby="performance-title">
         <div class="card-header">
-          <h2 id="quality-title">Quality</h2>
-          <p>Balance thumbnail clarity and memory usage.</p>
+          <h2 id="performance-title">Thumbnails &amp; Memory</h2>
+          <p>Balance preview crispness against memory footprint.</p>
         </div>
-        <div class="field">
-          <label for="qualityTier">Screenshot quality</label>
-          <select id="qualityTier" name="qualityTier">
-            <option value="PERFORMANCE">Performance (smallest)</option>
-            <option value="NORMAL">Normal</option>
-            <option value="HIGH">High</option>
-          </select>
-        </div>
-      </section>
 
-      <section class="card" aria-labelledby="cache-title">
-        <div class="card-header">
-          <h2 id="cache-title">Cache</h2>
-          <p>Set how many screenshots are kept in memory.</p>
-        </div>
-        <div class="field-row">
+        <div class="field-grid">
+          <div class="field">
+            <label for="qualityTier">Screenshot quality</label>
+            <select id="qualityTier" name="qualityTier">
+              <option value="PERFORMANCE">Performance (smallest)</option>
+              <option value="NORMAL">Normal (balanced)</option>
+              <option value="HIGH">High (crispest)</option>
+            </select>
+            <small>Lower quality reduces RAM &amp; IndexedDB usage.</small>
+          </div>
+
           <div class="field">
             <label for="cacheMaxTabs">Max cached tabs</label>
             <input
@@ -88,8 +87,9 @@
               step="10"
               inputmode="numeric"
             />
-            <small>Recommended: 100</small>
+            <small>Range 20–300 · Recommended: 100</small>
           </div>
+
           <div class="field">
             <label for="cacheMaxMB">Cache size (MB)</label>
             <input
@@ -101,15 +101,15 @@
               step="5"
               inputmode="numeric"
             />
-            <small>Recommended: 50 MB</small>
+            <small>Range 10–200 MB · Recommended: 50 MB</small>
           </div>
         </div>
       </section>
 
       <section class="card" aria-labelledby="view-title">
         <div class="card-header">
-          <h2 id="view-title">Default View</h2>
-          <p>Choose the initial layout for each overlay.</p>
+          <h2 id="view-title">Default Views</h2>
+          <p>Choose the initial layout for each switcher overlay.</p>
         </div>
         <div class="field-row">
           <div class="field">
@@ -130,29 +130,27 @@
       </section>
 
       <section class="card" aria-labelledby="shortcuts-title">
-        <div class="card-header">
-          <h2 id="shortcuts-title">Keyboard Shortcuts</h2>
-          <p>Configure quick access commands. Shortcuts are managed globally by Chrome.</p>
-        </div>
-        <div class="shortcuts-container">
-          <div class="shortcuts-list" id="shortcutsList">
-            <div class="shortcut-item">
-              <span class="shortcut-desc">Show Tab Flow</span>
-              <kbd class="shortcut-key">Alt + W</kbd>
-            </div>
-            <div class="shortcut-item">
-              <span class="shortcut-desc">Quick Switch</span>
-              <kbd class="shortcut-key">Alt + Q</kbd>
-            </div>
-            <div class="shortcut-item">
-              <span class="shortcut-desc">Cycle Next Tab</span>
-              <kbd class="shortcut-key">Ctrl + Shift + K</kbd>
-            </div>
+        <div class="card-header shortcuts-card-header">
+          <div>
+            <h2 id="shortcuts-title">Keyboard Shortcuts</h2>
+            <p>Global triggers managed by Chrome.</p>
           </div>
-          <div class="shortcuts-footer">
-            <button type="button" class="button" id="configureShortcutsBtn">
-              Configure shortcuts
-            </button>
+          <button type="button" class="button" id="configureShortcutsBtn">
+            Configure in Chrome
+          </button>
+        </div>
+        <div class="shortcuts-list" id="shortcutsList">
+          <div class="shortcut-item">
+            <span class="shortcut-desc">Show Tab Flow</span>
+            <kbd class="shortcut-key">Alt + W</kbd>
+          </div>
+          <div class="shortcut-item">
+            <span class="shortcut-desc">Quick Switch</span>
+            <kbd class="shortcut-key">Alt + Q</kbd>
+          </div>
+          <div class="shortcut-item">
+            <span class="shortcut-desc">Cycle Next Tab</span>
+            <kbd class="shortcut-key">Ctrl + Shift + K</kbd>
           </div>
         </div>
       </section>
