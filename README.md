@@ -5,8 +5,8 @@
 <h1 align="center">Tab Flow</h1>
 
 <p align="center">
-  <strong>The tab switcher your browser should have shipped with.</strong><br />
-  Navigate dozens — or hundreds — of tabs visually, instantly, without ever touching your mouse.
+  <strong>Visual tab switcher, command palette, and media controller for Chromium browsers.</strong><br />
+  Find, preview, group, mute, deduplicate, and switch between dozens or hundreds of tabs across windows from your keyboard.
 </p>
 
 <p align="center">
@@ -16,123 +16,123 @@
 </p>
 
 <p align="center">
-  <img src="./preview.png" alt="Tab Flow in action — visual tab switcher overlay with thumbnails and search" width="720" />
+  <img src="./preview.png" alt="Tab Flow visual tab switcher overlay with live tab thumbnails and search" width="720" />
 </p>
 
-## What Tab Flow Does
+---
 
-Tab Flow replaces the painfully slow "hunt and click" ritual with two keyboard-first experiences:
+## Two Ways to Switch
 
-| Mode             | Shortcut  | What it feels like                                                                                    |
-| ---------------- | --------- | ----------------------------------------------------------------------------------------------------- |
-| **Quick Switch** | `Alt + Q` | Windows Alt+Tab, but for browser tabs. Hold Alt, tap Q to cycle, release Alt to land. Zero typing.    |
-| **Tab Flow**     | `Alt + W` | A full overlay with live thumbnails, fuzzy search, media controls, tab history, web search, and more. |
+Tab Flow installs with zero broad site permissions and opens in under 100 ms with two keyboard-first modes:
 
-Both modes open in **under 100 ms**, with real screenshot previews instead of a wall of identical favicons — no more guessing which "Untitled Document" is the right one.
+| Mode | Shortcut | Designed For |
+| --- | --- | --- |
+| **Quick Switch** | `Alt + Q` | Instant Alt+Tab-style MRU switching within the current window. Hold `Alt`, tap `Q` to cycle, release `Alt` to land. |
+| **Tab Flow** | `Alt + W` | Full-featured workspace overlay across all open windows with fuzzy search, live previews, command palette, media controls, tab groups, duplicate cleanup, and more. |
+
+On restricted browser pages (`chrome://`, `edge://`, `chrome-extension://`, `devtools://`, `view-source:`, New Tab, or Chrome Web Store), Tab Flow automatically opens a centered popup window running the exact same UI.
 
 ---
 
 ## Features
 
-### 🔍 Fuzzy Search
+### Visual Search & Navigation
+- **Scored Fuzzy Search:** Filter tabs across all open windows by title or URL. Multi-word out-of-order queries work naturally (for example, `gh pr` matches a GitHub Pull Request), weighted by title priority, consecutive matches, and word boundaries.
+- **Live Thumbnail Previews:** Real downscaled JPEG previews cached locally in IndexedDB with LRU eviction. Switch anytime between **Grid** and **List** layouts in both Tab Flow and Quick Switch.
+- **Multi-Window Scope:** View tabs from every open browser window at once (labeled with `Win 1`, `Win 2`, etc. badges), or press `Shift + Tab` (or click a window pill) to isolate a single window.
+- **Pinned-First Ordering:** Pinned tabs stay anchored at the front in tab-strip order with a `Pinned` badge, followed by your most recently accessed tabs. Toggle pinning directly with `Alt + Shift + P`.
 
-Start typing and Tab Flow filters your tabs instantly by title _or_ URL. The search is fuzzy, so typing `gh pr` will surface your GitHub pull request even if those letters aren't adjacent. Consecutive character matches, word boundaries, and match position all factor into scoring, so the right result floats to the top.
+### Command Palette & Power Triggers
+- **Command Palette (`>`):** Type `>` in the search bar to search and execute any tab, media, filter, or layout action against the currently targeted tab.
+- **Searchable Shortcuts Cheat-Sheet (`?`):** Press `?` (when search is empty) or click `? Shortcuts` in the footer to browse, filter, and run actions from one popover.
+- **Tab Actions:**
+  - `Alt + C` (or card copy button): Copy the selected tab's URL to the clipboard.
+  - `` ` `` (backtick): Duplicate the selected tab in place without leaving your current tab.
+  - `Alt + G`: Create a new Chrome tab group from the selected tab.
+  - `Delete`: Close the selected tab immediately.
 
-### ⚡ Quick Switch (Alt+Tab Style)
+### Media Controls & Audio Management
+- **Per-Tab Playback Controls:** Play/pause (`Alt + P`), mute/unmute (`Alt + M`), and skip to previous (`Alt + [`) or next (`Alt + ]`) tracks directly from any tab card or the command palette.
+- **Media Metadata & Detection:** Detects HTML `<video>`/`<audio>`, `MediaSession` handlers, Web Audio `AudioContext` playback, and iframes, showing active track titles on hover.
+- **Media Toolbar:** When media tabs are present, a dedicated footer bar lets you filter down to media tabs only, **Pause all** playing tabs, or **Mute all** / **Unmute all** in one click.
 
-Press `Alt + Q` and Tab Flow shows a compact grid of your most recently used tabs, ordered the way your brain expects — most recent first. Hold Alt, tap Q to cycle, release Alt to switch. The whole interaction takes under a second.
+### Organization & Cleanup
+- **Tab Group Filtering:** Chrome tab groups appear as color-coded pills on cards and in a filter bar at the top of the overlay. Click a group pill or run `Filter Group: <name>` in the command palette to focus on one project.
+- **Duplicate Tab Cleanup:** When exact-URL duplicate tabs exist, a footer bar shows the count. Click **Duplicates** to inspect them with `Current` / `Keep` / `Duplicate` role badges, or click the close button to close extra copies while keeping your active, pinned, or most recently accessed tab.
 
-### 🖼️ Live Thumbnail Previews
+### History, Bookmarks & Web Search
+- **Recently Closed Tabs (`.`):** Press `.` to browse and restore up to 100 recently closed tabs and windows (combining `chrome.sessions` with Tab Flow's session tracker), complete with relative timestamps.
+- **Tab Back/Forward History (`;`):** Type `;` to inspect and jump to entries in the current tab's navigation stack via the browser Navigation API.
+- **Bookmarks Search (`@`):** Opt in to optional **Saved bookmarks search** in Settings to search bookmarks across all folders by title, URL, or folder path via `@query` (or automatically as a fallback when an open-tab search finds zero matches).
+- **Web Search (`Tab`):** Press `Tab` on an empty search bar to enter Web Search mode, or type a query and press `Tab` to search Google immediately.
 
-Tabs show real screenshots — in both **Tab Flow** (`Alt + W`) and **Quick Switch** (`Alt + Q`). No generic icons, no text-only lists. You can visually scan for the page you want the same way you'd flip through papers on a desk.
-
-### 🔊 Media Controls
-
-Tabs playing audio are marked with a speaker icon. You can **play, pause, or mute any tab** directly from the overlay without switching to it first. No more hunting for the rogue YouTube tab auto-playing in the background.
-
-### 📂 Tab Groups
-
-If you use Chrome's built-in tab groups, Tab Flow respects them. Grouped tabs carry their group's color and name, in both Tab Flow and Quick Switch, so you can tell at a glance which project a tab belongs to.
-
-### ⏪ Tab History
-
-Press `;` inside the overlay to view the **back and forward navigation history** of the current tab. Navigate with arrow keys and press Enter to jump to any entry. Powered by the Navigation API, so it mirrors your browser's actual history stack.
-
-### 🔄 Recently Closed Tabs
-
-Press `.` to switch to a list of recently closed tabs and restore any of them with Enter. It's like `Ctrl+Shift+T` but better — you get to _choose_ which closed tab to bring back.
-
-### 🌐 Web Search
-
-Press `Tab` inside the overlay to switch into web search mode. Type your query and press Enter to open a Google search. It's a small thing, but it means you never have to leave the keyboard flow to search the web.
-
-### 📑 Duplicate Tabs
-
-Press `` ` `` (backtick) to duplicate the currently selected tab. Useful when you want to branch off from an existing page without losing your place.
-
-### 🎨 Adaptive Design
-
-Tab Flow's overlay is a clean, opaque panel with smooth transitions, and it automatically adapts to your system's light or dark theme. It deliberately avoids backdrop blur — blurring the live page behind the panel costs a GPU pass on every frame, and a switcher that has to open in under 100 ms can't afford it.
-
-### 🖥️ Works Everywhere
-
-Chrome blocks extensions from injecting content on `chrome://` pages, the New Tab page, and the Web Store. Instead of giving up, Tab Flow opens a **popup window fallback** with the same functionality. You never lose access to your tabs, no matter what page you're on.
-
-### ⚙️ Configurable Settings
-
-Open the options page to fine-tune:
-
-- **Screenshot quality** — choose between Performance, Normal, or High
-- **Cache limits** — control how many tabs and how many megabytes of screenshots are stored
-- **Default view** — choose Grid or List layout for both Tab Flow and Quick Switch
-- **Keyboard shortcuts** — remap commands through Chrome's native shortcut settings
+### Adaptive UI & Customization
+- **Theme Support:** Follows your system light/dark preference by default, with a one-click theme toggle synced across the overlay, toolbar popup, and Settings page.
+- **Toolbar Extension Popup:** Click the Tab Flow toolbar icon for one-click launch buttons, live global shortcut badges, quick trigger hints, and links to Settings and Chrome's shortcut manager.
+- **Configurable Settings:** Tune screenshot quality (`Performance`, `Normal`, `High`), LRU cache limits (`20–300` tabs, `10–200` MB), default Grid/List views per mode, and optional permissions.
 
 ---
 
 ## Keyboard Shortcuts
 
+### Global Commands
+Remap any of these at `chrome://extensions/shortcuts`:
+
+| Command | Default Shortcut | Action |
+| --- | --- | --- |
+| **Quick Switch** | `Alt + Q` | Open Quick Switch / hold `Alt` and tap `Q` to cycle MRU tabs |
+| **Show Tab Flow** | `Alt + W` | Open Tab Flow (or cycle next tab if already open) |
+| **Cycle Next Tab** | `Ctrl + Shift + K` (`Cmd + Shift + K` on Mac) | Open Tab Flow / cycle to the next tab |
+
 ### Inside Tab Flow (`Alt + W`)
 
-| Key                   | Action                          |
-| --------------------- | ------------------------------- |
-| `↑` / `↓` / `←` / `→` | Navigate through tabs           |
-| `Enter`               | Switch to the selected tab      |
-| `Delete`              | Close the selected tab          |
-| `` ` ``               | Duplicate the selected tab      |
-| `.`                   | Toggle recently closed tabs     |
-| `;`                   | View tab history (back/forward) |
-| `Tab`                 | Enter web search mode           |
-| `Esc`                 | Close the overlay               |
+#### Navigation & Tab Actions
+| Shortcut | Action |
+| --- | --- |
+| `↑` / `↓` / `←` / `→` | Navigate tabs (2D in Grid view, 1D in List view) |
+| `Enter` | Switch to selected tab (or restore closed tab / open bookmark / run command) |
+| `Alt + C` | Copy selected tab URL |
+| `` ` `` | Duplicate selected tab |
+| `Alt + Shift + P` | Pin / unpin selected tab |
+| `Alt + G` | Create a new tab group from the selected tab |
+| `Delete` | Close selected tab |
+| `Esc` | Close active popover/command mode, or close Tab Flow |
+
+#### Media Controls
+| Shortcut | Action |
+| --- | --- |
+| `Alt + P` | Play / pause media on selected tab |
+| `Alt + M` | Mute / unmute selected tab |
+| `Alt + [` | Previous media track (when supported by the page) |
+| `Alt + ]` | Next media track (when supported by the page) |
+
+#### Modes, Filters & Search Prefixes
+| Key | Action |
+| --- | --- |
+| `>` | Open Command Palette (type commands or keywords) |
+| `?` | Open searchable Shortcuts Cheat-Sheet (when search box is empty) |
+| `;` | View current tab's back/forward navigation history |
+| `.` | Toggle Recently Closed Tabs view (when search box is empty) |
+| `@` | Search saved bookmarks (requires optional Bookmarks permission) |
+| `Tab` | Enter Web Search mode, or search Google for the typed query |
+| `Shift + Tab` | Cycle window scope (`All` -> individual windows when >1 window is open) |
 
 ### Inside Quick Switch (`Alt + Q`)
-
-| Key                   | Action                     |
-| --------------------- | -------------------------- |
-| `Alt + Q` (hold Alt)  | Cycle to the next tab      |
-| `↑` / `↓` / `←` / `→` | Move the selection         |
-| `Enter`               | Switch immediately         |
-| Release `Alt`         | Switch to the selected tab |
-| `Esc`                 | Cancel and close           |
-
-### Global Commands
-
-| Command        | Default Shortcut   |
-| -------------- | ------------------ |
-| Show Tab Flow  | `Alt + W`          |
-| Quick Switch   | `Alt + Q`          |
-| Cycle Next Tab | `Ctrl + Shift + K` |
-
-> **💡 Pro Tip:** Want to use `Ctrl+Tab` instead? Go to `chrome://extensions/shortcuts` and remap the commands to whatever feels natural. Makes Tab Flow feel completely native.
+| Key | Action |
+| --- | --- |
+| `Alt + Q` (hold `Alt`) | Cycle to the next most recent tab |
+| `↑` / `↓` / `←` / `→` | Move selection |
+| `Enter` | Switch immediately to the selected tab |
+| Release `Alt` | Commit and switch to the selected tab |
+| `Esc` | Cancel and close without switching |
 
 ---
 
 ## Installation
 
-### Chrome Web Store
+### From Source (Developer Mode)
 
-Coming soon — star this repo to get notified when it's live.
-
-### Manual Install (Developer Mode)
+**Prerequisites:** [Node.js](https://nodejs.org/) v22+ (tested on Node 24 in CI) and a Chromium-based browser (Chrome 121+, Edge, or Brave).
 
 1. **Clone the repository:**
 
@@ -144,117 +144,117 @@ Coming soon — star this repo to get notified when it's live.
 2. **Install dependencies and build:**
 
    ```bash
-   # Using bun (recommended for speed)
-   bun install && bun run build
-
-   # Or using npm
-   npm install && npm run build
+   npm install
+   npm run build
    ```
 
 3. **Load in Chrome:**
-   - Navigate to `chrome://extensions/`
-   - Enable **Developer mode** (toggle in the top-right corner)
+   - Open `chrome://extensions/`
+   - Enable **Developer mode** (top-right toggle)
    - Click **Load unpacked**
-   - Select the `dist` folder inside the cloned repo
+   - Select the generated `dist/` folder (not the repository root)
 
-4. **Try it:** Press `Alt + Q` and enjoy.
+4. **Try it:** Press `Alt + Q` for Quick Switch or `Alt + W` for Tab Flow.
+
+### Development & Verification
+
+```bash
+npm run dev         # Vite watch build -> dist/ (reload the extension card to pick up changes)
+npm run typecheck   # TypeScript strict check (tsc --noEmit)
+npm run build       # Production build -> dist/
+npm test            # Run the unit test suite (59 tests via node --test)
+```
+
+> Note: `tests/dist-assets.test.mjs` validates the built `dist/manifest.json` and service worker bundle, skipping itself if `dist/` does not exist yet. Run `npm run build` before `npm test` to verify built assets as well.
 
 ---
 
-## How It's Built
+## Permissions & Privacy
 
-Tab Flow is engineered for speed and privacy. Here's what's under the hood:
+**Your data stays on your device.** Tab Flow has no backend, no analytics, and zero runtime third-party dependencies.
 
-| Layer             | Technology                   | Why                                                             |
-| ----------------- | ---------------------------- | --------------------------------------------------------------- |
-| Language          | TypeScript (strict mode)     | Type safety across the entire codebase                          |
-| Build             | Vite + CRXJS                 | Sub-second rebuilds; native Manifest V3 support                 |
-| Extension API     | Manifest V3 + Service Worker | Chrome's latest platform — more secure, less resource usage     |
-| Overlay isolation | Shadow DOM                   | The overlay never conflicts with a page's styles or scripts     |
-| Screenshot cache  | IndexedDB + LRU eviction     | Persistent across sessions; bounded at ~50 MB by default        |
-| Rendering         | Virtual scrolling            | 100+ tabs at 60 fps with no jank                                |
-| Search            | Custom fuzzy matcher         | Scored ranking with consecutive-match and word-boundary bonuses |
-| Dependencies      | Zero runtime dependencies    | The core runs on the Chrome APIs alone                          |
+### Zero Broad Permissions at Install
+At install time, Tab Flow does **not** request `<all_urls>` or `bookmarks`. Instead, it relies on `activeTab` so Chrome grants temporary access only to the tab you invoke the switcher from.
 
-### Architecture
+### Optional Permissions (Off by Default)
+You can enable or revoke either capability anytime from **Tab Flow Settings** (`chrome://extensions` -> Extension options):
 
-```
+1. **Full tab previews & media control (`*://*/*`):**
+   - Captures thumbnail previews shortly after you switch to a tab (Chrome's `captureVisibleTab` can only capture the active foreground tab, so accumulating previews requires capture-on-activation).
+   - Enables Play/Pause and Previous/Next track controls on tabs you have not invoked the switcher from. (Muting/unmuting works on any tab even without this permission.)
+2. **Saved bookmarks search (`bookmarks`):**
+   - Enables searching your bookmark tree via `@query` or automatic zero-match fallback. Tab Flow never requests `history` permission.
+
+For full details, see [PRIVACY.md](./PRIVACY.md).
+
+---
+
+## Architecture & Tech Stack
+
+| Layer | Choice | Details |
+| --- | --- | --- |
+| **Language** | TypeScript (strict) | End-to-end type safety across background, content UI, options, and popups |
+| **Build** | Vite + `@crxjs/vite-plugin` | Fast Manifest V3 builds with on-demand script imports (`?script`) |
+| **Platform** | Chrome Manifest V3 | `minimum_chrome_version: "121"` (uses native `tabs.Tab.lastAccessed` for MRU order) |
+| **UI Isolation** | Shadow DOM + `<dialog>` top-layer | Shared overlay code renders identically in injected overlays and popup fallbacks |
+| **Thumbnail Cache** | In-memory LRU + IndexedDB | Downscaled thumbnails (`<= 400x250`), bounded by configurable tab/MB budgets |
+| **List Performance** | Virtual scrolling + template cloning | Virtualized rendering above 50 tabs in list-style views; opaque surface with zero `backdrop-filter` |
+| **Dependencies** | Zero runtime dependencies | Built directly on browser and Chrome Extension APIs |
+
+```text
 TabFlow/
 ├── src/
-│   ├── background/          # Service worker — screenshot capture, tab tracking,
-│   │   ├── cache/           #   LRU cache (IndexedDB-backed)
-│   │   ├── services/        #   Media tracker, screenshot engine, tab data builder
-│   │   ├── handlers/        #   Message routing
-│   │   └── utils/           #   Performance metrics
-│   ├── content/             # Content script — overlay UI injected into pages
-│   │   ├── ui/              #   Rendering, styles, overlay creation
-│   │   ├── input/           #   Keyboard handling, search, focus management
-│   │   └── actions.ts       #   Tab switching, closing, muting, duplication
-│   ├── flow/                # Popup window fallback for protected pages
-│   ├── quick-switch/        # Popup window fallback for Quick Switch
-│   ├── popup/               # Toolbar popup (shortcut reference card)
-│   ├── options/             # Settings page (quality, cache, layout, shortcuts)
-│   └── shared/              # Shared types and utilities
-├── tests/                   # Unit tests (Node.js test runner)
-├── icons/                   # Extension icons (16–128 px)
-├── manifest.json            # Chrome extension manifest (V3)
-└── vite.config.ts           # Build configuration
+│   ├── background/
+│   │   ├── cache/          # In-memory LRU cache backed by IndexedDB
+│   │   ├── handlers/       # Closed-protocol message router
+│   │   ├── services/       # Tab data, screenshots, media control/tracking,
+│   │   │                   #   closed tabs, bookmark search, popup windows
+│   │   ├── utils/          # Capture throttle, error helpers, perf metrics
+│   │   ├── config.ts       # Quality tiers & cache budget defaults
+│   │   └── index.ts        # Service worker lifecycle, commands & capture hooks
+│   ├── content/
+│   │   ├── input/          # Command palette, keyboard handlers, search, tab filtering,
+│   │   │                   #   focus lock, Quick Switch Alt-release state machine
+│   │   ├── ui/             # Overlay, Quick Switch, card/list rendering, toolbars,
+│   │   │                   #   Shadow DOM host, responsive panel layout & styles
+│   │   ├── actions.ts      # Tab, media, filter & cleanup actions
+│   │   ├── media-observer.ts
+│   │   ├── memory.ts       # Payload cleanup on close
+│   │   ├── state.ts        # Overlay state singleton
+│   │   └── index.ts        # On-demand content script entrypoint
+│   ├── flow/               # Protected-page popup fallback for Tab Flow
+│   ├── quick-switch/       # Protected-page popup fallback for Quick Switch
+│   ├── popup/              # Toolbar action popup (launchers & quick triggers)
+│   ├── options/            # Settings page (permissions, cache, quality, views)
+│   └── shared/             # Types, theme sync, view-mode store, panel bounds, permissions
+├── tests/                  # Node.js test suite (11 test files, 59 tests)
+├── icons/                  # Extension icons (16–128 px)
+├── manifest.json           # Manifest V3 source of truth
+└── vite.config.ts          # Vite + CRXJS build config
 ```
-
----
-
-## Privacy
-
-**Your data never leaves your device.**
-
-Tab Flow stores tab screenshots and metadata locally — in IndexedDB and Chrome's storage API — to power the tab switching experience. That's it.
-
-- ✅ No data is sent to external servers
-- ✅ No analytics or tracking of any kind
-- ✅ No accounts, no sign-ups
-- ✅ Fully open source — read every line
-
-For the formal details, see the [Privacy Policy](./PRIVACY.md).
-
-> Tab Flow's use of information received from Google APIs adheres to the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/), including the Limited Use requirements.
 
 ---
 
 ## FAQ
 
-**Does it need access to all my sites?**
-Not unless you ask it to. At install Tab Flow requests **no** broad host permission, so you won't get the "read and change all your data on all websites" warning. It uses `activeTab`, which gives it temporary access to **only the current tab** — and only when you press a shortcut — to draw the overlay and capture that tab's preview.
+**Why don't all tabs show screenshot previews immediately after installing?**
+By default, Tab Flow only uses `activeTab`, so it can only capture the tab you open the switcher from. Enable **Full tab previews & media control** in Settings if you want Tab Flow to cache previews automatically as you browse across tabs.
 
-Site access is offered as an _optional_ permission you can turn on from the options page if you want previews for every tab and media controls on tabs you haven't opened the switcher from. Chrome asks for your consent when you flip that toggle, it stays off until you do, and turning it back off revokes it immediately.
+**Does it work on `chrome://` pages and the New Tab page?**
+Yes. Chrome blocks content script injection on internal browser pages, so Tab Flow automatically opens a centered popup window with the same UI, search, and keyboard shortcuts.
 
-**Does it work on `chrome://` pages?**
-Chrome doesn't allow extensions to inject into internal pages. On those pages, Tab Flow opens a popup window with the same UI and functionality — you don't lose any capability.
+**How much memory does the screenshot cache use?**
+It defaults to a 50 MB / 100-tab LRU budget (typically 15–30 MB in everyday browsing) and only passes up to 30 current-window + 15 cross-window thumbnails into the active UI payload. Both limits are configurable in Settings (`10–200` MB, `20–300` tabs).
 
-**Can I change the shortcuts?**
-Yes. Go to `chrome://extensions/shortcuts` and remap any of the three commands to your preferred key combo.
-
-**How much memory does it use?**
-Screenshot cache defaults to ~50 MB max with an LRU eviction policy. With typical usage (30–50 tabs), expect around 15–30 MB. You can adjust the limits in the options page.
-
-**Does it work on Edge and Brave?**
-Yes. Any Chromium-based browser that supports Manifest V3 extensions will work.
+**Does it work on Edge, Brave, Arc, or other Chromium browsers?**
+Yes, any Chromium-based browser supporting Manifest V3 (Chromium 121+) is supported.
 
 ---
 
 ## Contributing
 
-Contributions are welcome — whether it's fixing a typo, reporting a bug, or building a new feature.
-
-1. Fork the repo
-2. Create a feature branch: `git checkout -b feature/your-idea`
-3. Make your changes and commit: `git commit -m 'Add your idea'`
-4. Push to your fork: `git push origin feature/your-idea`
-5. Open a Pull Request with a clear description of what and why
-
-For detailed guidelines, see [CONTRIBUTING.md](./CONTRIBUTING.md).
-
----
+Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, code style, and PR guidelines.
 
 ## License
 
-[MIT](./LICENSE) — use it, modify it, share it.
+[MIT](./LICENSE)
