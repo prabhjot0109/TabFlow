@@ -12,67 +12,108 @@
         <img src="../../icons/icon48.png" class="logo" alt="" />
         <div class="brand-text">
           <h1>Tab Flow</h1>
-          <p class="brand-sub">Visual tab switcher &amp; media hub</p>
+          <p class="brand-sub">Visual Tab Switcher</p>
         </div>
       </div>
-      <button type="button" class="theme-toggle-btn" id="popupThemeToggleBtn" aria-label="Switch theme"></button>
+      <button
+        type="button"
+        class="theme-toggle-btn"
+        id="popupThemeToggleBtn"
+        aria-label="Switch theme"
+      ></button>
     </header>
 
-    <div class="launch-actions">
-      <button type="button" class="launch-btn primary" id="openFlowBtn">
-        <span class="launch-label">Open Tab Flow</span>
-        <span class="keys"><kbd>Alt</kbd><kbd>W</kbd></span>
+    <div class="launch-group" role="group" aria-label="Launch switchers">
+      <button type="button" class="launch-row primary" id="openFlowBtn">
+        <span class="launch-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </span>
+        <span class="launch-copy">
+          <span class="launch-title">Open Tab Flow</span>
+          <span class="launch-desc">Visual grid, search &amp; media</span>
+        </span>
+        <span class="keys" id="flowShortcutKeys"><kbd>Alt+W</kbd></span>
       </button>
-      <button type="button" class="launch-btn" id="openQuickSwitchBtn">
-        <span class="launch-label">Quick Switch</span>
-        <span class="keys"><kbd>Alt</kbd><kbd>Q</kbd></span>
+
+      <div class="group-divider" role="separator"></div>
+
+      <button type="button" class="launch-row" id="openQuickSwitchBtn">
+        <span class="launch-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="5" width="14" height="12" rx="2.5"></rect>
+            <path d="M8 19h10a2 2 0 0 0 2-2V9"></path>
+          </svg>
+        </span>
+        <span class="launch-copy">
+          <span class="launch-title">Quick Switch</span>
+          <span class="launch-desc">Instant Alt+Tab cycling</span>
+        </span>
+        <span class="keys" id="quickSwitchShortcutKeys"><kbd>Alt+Q</kbd></span>
       </button>
     </div>
 
-    <section class="section" aria-label="Power shortcuts">
-      <div class="section-title">Inside Tab Flow</div>
-      <ul class="key-list">
-        <li>
-          <span>Command Palette</span>
-          <span class="keys"><kbd>&gt;</kbd></span>
-        </li>
-        <li>
-          <span>Searchable Actions</span>
-          <span class="keys"><kbd>?</kbd></span>
-        </li>
-        <li>
-          <span>New Group / Pin Tab</span>
-          <span class="keys"><kbd>Alt+G</kbd><kbd>Alt+Shift+P</kbd></span>
-        </li>
-        <li>
-          <span>Media Play / Mute</span>
-          <span class="keys"><kbd>Alt+P</kbd><kbd>Alt+M</kbd></span>
-        </li>
-        <li>
-          <span>Prev / Next Track</span>
-          <span class="keys"><kbd>Alt+[</kbd><kbd>Alt+]</kbd></span>
-        </li>
-        <li>
-          <span>Duplicate / Close Tab</span>
-          <span class="keys"><kbd>`</kbd><kbd>Del</kbd></span>
-        </li>
-        <li>
-          <span>History / Recently Closed</span>
-          <span class="keys"><kbd>;</kbd><kbd>.</kbd></span>
-        </li>
-        <li>
-          <span>Web Search / Window</span>
-          <span class="keys"><kbd>Tab</kbd><kbd>Shift+Tab</kbd></span>
-        </li>
-      </ul>
+    <section class="section" aria-label="Quick triggers">
+      <div class="section-header">
+        <span class="section-title">Quick Triggers</span>
+        <span class="section-hint">Inside Tab Flow</span>
+      </div>
+      <div class="trigger-grid">
+        <div class="trigger-cell">
+          <span class="trigger-label">Commands</span>
+          <kbd>&gt;</kbd>
+        </div>
+        <div class="trigger-cell">
+          <span class="trigger-label">Actions</span>
+          <kbd>?</kbd>
+        </div>
+        <div class="trigger-cell">
+          <span class="trigger-label">History</span>
+          <kbd>;</kbd>
+        </div>
+        <div class="trigger-cell">
+          <span class="trigger-label">Closed Tabs</span>
+          <kbd>.</kbd>
+        </div>
+        <div class="trigger-cell">
+          <span class="trigger-label">Play / Pause</span>
+          <kbd>Alt+P</kbd>
+        </div>
+        <div class="trigger-cell">
+          <span class="trigger-label">Mute Tab</span>
+          <kbd>Alt+M</kbd>
+        </div>
+        <div class="trigger-cell">
+          <span class="trigger-label">New Group</span>
+          <kbd>Alt+G</kbd>
+        </div>
+        <div class="trigger-cell">
+          <span class="trigger-label">Web Search</span>
+          <kbd>Tab</kbd>
+        </div>
+      </div>
     </section>
 
     <footer class="footer">
-      <button type="button" class="settings-btn" id="shortcutsLink">
-        Customize Shortcuts
+      <button type="button" class="footer-pill" id="shortcutsLink">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
+          <line x1="6" y1="10" x2="6.01" y2="10"></line>
+          <line x1="10" y1="10" x2="10.01" y2="10"></line>
+          <line x1="14" y1="10" x2="14.01" y2="10"></line>
+          <line x1="18" y1="10" x2="18.01" y2="10"></line>
+          <line x1="7" y1="14" x2="17" y2="14"></line>
+        </svg>
+        <span>Shortcuts</span>
       </button>
-      <button type="button" class="settings-btn" id="optionsLink">
-        Settings
+      <button type="button" class="footer-pill" id="optionsLink">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>Settings</span>
       </button>
     </footer>
 
