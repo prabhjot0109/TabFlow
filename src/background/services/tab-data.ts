@@ -37,6 +37,7 @@ function toSharedTab(
     index: tab.index,
     lastAccessed: typeof tab.lastAccessed === "number" ? tab.lastAccessed : undefined,
     active: tab.active,
+    discarded: Boolean(tab.discarded),
     audible: tab.audible,
     isPlaying,
     canPrev: summary.canPrev,

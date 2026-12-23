@@ -11,6 +11,8 @@ type ReleasableTabPayloadState = {
   activeTabId?: number | null;
   windowScope?: "all" | number;
   selectedIndex: number;
+  selectedTabIds?: Set<number>;
+  selectionAnchorTabId?: number | null;
   history: {
     active: boolean;
     backEls: unknown[];
@@ -54,6 +56,12 @@ export function releaseTabPayloadState(state: ReleasableTabPayloadState): void {
   if ("activeTabId" in state) state.activeTabId = null;
   if ("windowScope" in state) state.windowScope = "all";
   state.selectedIndex = 0;
+  if ("selectedTabIds" in state && state.selectedTabIds) {
+    state.selectedTabIds.clear();
+  }
+  if ("selectionAnchorTabId" in state) {
+    state.selectionAnchorTabId = null;
+  }
 
   state.history.active = false;
   state.history.backEls = [];

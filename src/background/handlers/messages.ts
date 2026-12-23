@@ -53,6 +53,11 @@ type MessageAction =
   | "setQualityTier"
   | "updateCacheSettings"
   | "createGroup"
+  | "groupTabs"
+  | "setTabsPinned"
+  | "setTabsMuted"
+  | "moveTabsToNewWindow"
+  | "discardTabs"
   | "getTabsForFlow"
   | "getTabsForQuickSwitch";
 
@@ -96,6 +101,11 @@ type IncomingMessage =
   | { action: "setQualityTier"; tier?: string }
   | { action: "updateCacheSettings"; maxTabs?: number; maxMB?: number }
   | { action: "createGroup"; tabId?: number }
+  | { action: "groupTabs"; tabIds?: number[] }
+  | { action: "setTabsPinned"; tabIds?: number[]; pinned?: boolean }
+  | { action: "setTabsMuted"; tabIds?: number[]; muted?: boolean }
+  | { action: "moveTabsToNewWindow"; tabIds?: number[] }
+  | { action: "discardTabs"; tabIds?: number[] }
   | { action: "getTabsForFlow"; windowId?: number }
   | { action: "getTabsForQuickSwitch" };
 
@@ -134,6 +144,11 @@ const MESSAGE_ACTIONS: ReadonlySet<MessageAction> = new Set([
   "setQualityTier",
   "updateCacheSettings",
   "createGroup",
+  "groupTabs",
+  "setTabsPinned",
+  "setTabsMuted",
+  "moveTabsToNewWindow",
+  "discardTabs",
   "getTabsForFlow",
   "getTabsForQuickSwitch",
 ]);
@@ -761,6 +776,217 @@ export async function handleMessage(
         }
         break;
 
+      case "groupTabs": {
+        const requestedIds = normalizeTabIds(parsedRequest.tabIds);
+        if (requestedIds.length === 0 || !chrome.tabs.group) {
+          sendResponse({
+            success: false,
+            error: "No valid tab IDs provided or API not supported",
+          });
+          return;
+        }
+        try {
+          const tabs = (
+            await Promise.all(
+              requestedIds.map((id) => chrome.tabs.get(id).catch(() => null)),
+            )
+          ).filter(
+            (tab): tab is chrome.tabs.Tab & { id: number } =>
+              Boolean(tab && typeof tab.id === "number"),
+          );
+          if (tabs.length === 0) {
+            sendResponse({ success: false, error: "Selected tabs no longer exist" });
+            return;
+          }
+
+          const byWindow = new Map<number, number[]>();
+          for (const tab of tabs) {
+            const list = byWindow.get(tab.windowId);
+            if (list) {
+              list.push(tab.id);
+            } else {
+              byWindow.set(tab.windowId, [tab.id]);
+            }
+          }
+
+          const groupIds: number[] = [];
+          const grouped: Array<{ tabId: number; groupId: number }> = [];
+          for (const [windowId, ids] of byWindow.entries()) {
+            const groupId = await chrome.tabs.group({
+              tabIds: ids.length === 1 ? ids[0] : (ids as [number, ...number[]]),
+              createProperties: { windowId },
+            });
+            groupIds.push(groupId);
+            for (const id of ids) {
+              grouped.push({ tabId: id, groupId });
+            }
+          }
+
+          sendResponse({
+            success: true,
+            groupId: groupIds[0],
+            groupIds,
+            grouped,
+          });
+        } catch (error: unknown) {
+          console.error("[GROUPS] Failed to group tabs:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "setTabsPinned": {
+        const requestedIds = normalizeTabIds(parsedRequest.tabIds);
+        if (requestedIds.length === 0) {
+          sendResponse({ success: false, error: "No valid tab IDs provided" });
+          return;
+        }
+        const targetPinned = Boolean(parsedRequest.pinned);
+        try {
+          const updated = await Promise.all(
+            requestedIds.map(async (tabId) => {
+              try {
+                const tab = await chrome.tabs.update(tabId, { pinned: targetPinned });
+                return {
+                  tabId,
+                  success: true,
+                  pinned: Boolean(tab?.pinned ?? targetPinned),
+                  index: tab?.index,
+                };
+              } catch {
+                return { tabId, success: false, pinned: targetPinned };
+              }
+            }),
+          );
+          sendResponse({
+            success: updated.some((entry) => entry.success),
+            updated,
+          });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to pin tabs:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "setTabsMuted": {
+        const requestedIds = normalizeTabIds(parsedRequest.tabIds);
+        if (requestedIds.length === 0) {
+          sendResponse({ success: false, error: "No valid tab IDs provided" });
+          return;
+        }
+        const targetMuted = Boolean(parsedRequest.muted);
+        try {
+          const updated = await Promise.all(
+            requestedIds.map(async (tabId) => {
+              try {
+                const tab = await chrome.tabs.update(tabId, { muted: targetMuted });
+                return {
+                  tabId,
+                  success: true,
+                  muted: Boolean(tab?.mutedInfo?.muted ?? targetMuted),
+                  audible: Boolean(tab?.audible),
+                };
+              } catch {
+                return { tabId, success: false, muted: targetMuted, audible: false };
+              }
+            }),
+          );
+          sendResponse({
+            success: updated.some((entry) => entry.success),
+            updated,
+          });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to mute tabs:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "moveTabsToNewWindow": {
+        const requestedIds = normalizeTabIds(parsedRequest.tabIds);
+        if (requestedIds.length === 0) {
+          sendResponse({ success: false, error: "No valid tab IDs provided" });
+          return;
+        }
+        try {
+          const existingIds: number[] = [];
+          for (const id of requestedIds) {
+            const tab = await chrome.tabs.get(id).catch(() => null);
+            if (tab?.id) existingIds.push(tab.id);
+          }
+          if (existingIds.length === 0) {
+            sendResponse({ success: false, error: "Selected tabs no longer exist" });
+            return;
+          }
+
+          const [firstId, ...restIds] = existingIds;
+          const newWindow = await chrome.windows.create({
+            tabId: firstId,
+            focused: true,
+          });
+          if (restIds.length > 0 && typeof newWindow?.id === "number") {
+            await chrome.tabs.move(restIds, {
+              windowId: newWindow.id,
+              index: -1,
+            });
+          }
+
+          sendResponse({
+            success: true,
+            windowId: newWindow?.id,
+            movedTabIds: existingIds,
+          });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to move tabs to new window:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
+      case "discardTabs": {
+        const requestedIds = normalizeTabIds(parsedRequest.tabIds);
+        if (requestedIds.length === 0 || !chrome.tabs.discard) {
+          sendResponse({
+            success: false,
+            error: "No valid tab IDs provided or discard API not supported",
+          });
+          return;
+        }
+        try {
+          const discardedTabIds: number[] = [];
+          let skippedCount = 0;
+          await Promise.all(
+            requestedIds.map(async (tabId) => {
+              const tab = await chrome.tabs.get(tabId).catch(() => null);
+              if (!tab || tab.active || tab.discarded || tab.audible) {
+                skippedCount++;
+                return;
+              }
+              try {
+                const discarded = await chrome.tabs.discard(tabId);
+                if (discarded?.id) {
+                  discardedTabIds.push(discarded.id);
+                } else {
+                  discardedTabIds.push(tabId);
+                }
+              } catch {
+                skippedCount++;
+              }
+            }),
+          );
+          sendResponse({
+            success: discardedTabIds.length > 0 || skippedCount > 0,
+            discardedTabIds,
+            skippedCount,
+          });
+        } catch (error: unknown) {
+          console.error("[ERROR] Failed to discard tabs:", error);
+          sendResponse({ success: false, error: getErrorMessage(error) });
+        }
+        break;
+      }
+
       case "getTabsForFlow":
         // Used by the popup window fallback and duplicateTab refresh
         try {
@@ -848,6 +1074,18 @@ export async function handleMessage(
     console.error(`[ERROR] Message handler failed:`, error);
     sendResponse({ success: false, error: getErrorMessage(error) });
   }
+}
+
+function normalizeTabIds(rawIds: unknown): number[] {
+  if (!Array.isArray(rawIds)) return [];
+  return Array.from(
+    new Set(
+      rawIds.filter(
+        (id): id is number =>
+          typeof id === "number" && Number.isInteger(id) && id > 0,
+      ),
+    ),
+  );
 }
 
 function findActiveTabIdForWindow(

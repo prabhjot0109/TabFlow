@@ -7,10 +7,12 @@ import {
   copyTabUrl,
   createGroup,
   cycleWindowScopeAction,
+  discardTab,
   duplicateTab,
   getCachedLayoutViewMode,
   openOptionsPageAndClose,
   pauseAllMediaTabs,
+  sleepInactiveTabs,
   switchToActive,
   switchToRecent,
   switchToTab,
@@ -497,6 +499,13 @@ export function executeCommandById(commandId: CommandId): void {
       }
       break;
 
+    case "discard-tab":
+      if (targetTab?.id) {
+        leaveCommandMode(true);
+        discardTab(targetTab.id);
+      }
+      break;
+
     case "close-tab":
       if (targetTab?.id) {
         leaveCommandMode(false);
@@ -605,6 +614,11 @@ export function executeCommandById(commandId: CommandId): void {
     case "close-duplicates":
       leaveCommandMode(true);
       closeDuplicateTabs();
+      break;
+
+    case "sleep-inactive-tabs":
+      leaveCommandMode(true);
+      sleepInactiveTabs();
       break;
 
     case "clear-filters":

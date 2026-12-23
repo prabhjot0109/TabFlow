@@ -1,4 +1,4 @@
-import { state, type Tab } from "./state";
+﻿import { state, type Tab } from "./state";
 import * as handlers from "./input/keyboard";
 import * as focus from "./input/focus";
 import {
@@ -20,6 +20,7 @@ import {
   setClosingDuplicatesInProgress,
   showOverlayNotice,
   syncAllToolbars,
+  syncBulkToolbar,
   syncDuplicatesToolbar,
   syncMediaToolbar,
 } from "./ui/toolbars";
@@ -30,7 +31,9 @@ import {
   filterActiveTabs,
   findDuplicateTabs,
   getInitialSelectedIndex,
+  getRangeTabIds,
   getScopedTabs,
+  getSleepableInactiveTabIds,
   isTabMediaCandidate,
   sortTabsPinnedFirst,
   type WindowScope,
@@ -93,6 +96,7 @@ function showOverlayActionNotice(
 function getFilteredActiveTabs(query: string): Tab[] {
   return filterActiveTabs({
     allTabs: state.allTabs,
+    groups: state.groups,
     windowScope: state.windowScope,
     selectedGroupId: state.selectedGroupId,
     mediaFilterActive: state.mediaFilterActive,
@@ -323,6 +327,8 @@ export function closeOverlay(): void {
     state.duplicatesFilterActive = false;
     state.selectedGroupId = null;
     state.windowScope = "all";
+    state.selectedTabIds.clear();
+    state.selectionAnchorTabId = null;
     setClosingDuplicatesInProgress(false);
 
     cleanupGlobalListeners();
@@ -511,6 +517,15 @@ function removeTabsFromAllLists(tabIds: number[]): void {
   state.currentTabs = state.currentTabs.filter(keepTab);
   state.filteredTabs = state.filteredTabs.filter(keepTab);
   state.activeTabs = state.activeTabs.filter(keepTab);
+  for (const id of removedIdSet) {
+    state.selectedTabIds.delete(id);
+  }
+  if (
+    state.selectionAnchorTabId !== null &&
+    removedIdSet.has(state.selectionAnchorTabId)
+  ) {
+    state.selectionAnchorTabId = null;
+  }
 
   if (removedWindowCounts.size > 0) {
     state.windows = state.windows
@@ -1001,13 +1016,11 @@ export function toggleMediaFilter(): void {
   state.mediaFilterActive = !state.mediaFilterActive;
   refreshActiveTabFiltering();
 }
-
 export function toggleDuplicatesFilter(): void {
   if (state.viewMode !== "active") return;
   state.duplicatesFilterActive = !state.duplicatesFilterActive;
   refreshActiveTabFiltering();
 }
-
 export function closeDuplicateTabs(): void {
   if (state.viewMode !== "active") return;
 
@@ -1234,6 +1247,8 @@ export function switchToActive(): void {
 
 export async function switchToRecent(): Promise<void> {
   if (state.viewMode === "recent") return;
+  state.selectedTabIds.clear();
+  state.selectionAnchorTabId = null;
   setViewMode("recent");
 
   const sessionId = state.overlaySessionId;
@@ -1304,4 +1319,432 @@ export function clearAllFiltersAction(): void {
     return;
   }
   refreshActiveTabFiltering();
+}
+
+// ============================================================================
+// MULTI-SELECT & BULK TAB ACTIONS
+// ============================================================================
+
+function syncMultiSelectCardClasses(): void {
+  const grid = state.domCache.grid;
+  if (!grid) {
+    syncBulkToolbar();
+    return;
+  }
+  const hasAny = state.selectedTabIds.size > 0;
+  grid.classList.toggle("has-multi-select", hasAny);
+
+  const cards = grid.querySelectorAll(".tab-card[data-tab-id]");
+  cards.forEach((el) => {
+    const card = el as HTMLElement;
+    const id = Number.parseInt(card.dataset.tabId || "", 10);
+    const isChecked = !Number.isNaN(id) && state.selectedTabIds.has(id);
+    card.classList.toggle("is-multi-selected", isChecked);
+    if (hasAny) {
+      card.setAttribute("aria-checked", String(isChecked));
+    } else {
+      card.removeAttribute("aria-checked");
+    }
+    const selectBtn = card.querySelector(".tab-select-badge") as HTMLElement | null;
+    if (selectBtn) {
+      selectBtn.setAttribute("aria-pressed", String(isChecked));
+      selectBtn.title = isChecked
+        ? "Deselect tab"
+        : "Select tab (Space / Ctrl+Click)";
+    }
+  });
+  syncBulkToolbar();
+}
+
+export function clearMultiSelection(): void {
+  if (state.selectedTabIds.size === 0 && state.selectionAnchorTabId === null) {
+    return;
+  }
+  state.selectedTabIds.clear();
+  state.selectionAnchorTabId = null;
+  syncMultiSelectCardClasses();
+}
+
+export function isSelectableTab(tab: Tab | undefined | null): tab is Tab & { id: number } {
+  return Boolean(
+    tab &&
+      typeof tab.id === "number" &&
+      tab.id > 0 &&
+      !tab.sessionId &&
+      !tab.isWebSearch &&
+      !tab.source,
+  );
+}
+
+export function toggleTabSelection(tabId: number): void {
+  if (state.viewMode !== "active" || state.history.active || state.webSearch.active) {
+    return;
+  }
+  if (!Number.isInteger(tabId) || tabId <= 0) return;
+
+  if (state.selectedTabIds.has(tabId)) {
+    state.selectedTabIds.delete(tabId);
+  } else {
+    state.selectedTabIds.add(tabId);
+  }
+  state.selectionAnchorTabId = tabId;
+  syncMultiSelectCardClasses();
+}
+
+export function selectRangeToTab(
+  targetTabId: number,
+  options: { fallbackAnchorTabId?: number | null; additive?: boolean } = {},
+): void {
+  if (state.viewMode !== "active" || state.history.active || state.webSearch.active) {
+    return;
+  }
+  const anchor =
+    state.selectionAnchorTabId ??
+    options.fallbackAnchorTabId ??
+    state.filteredTabs[state.selectedIndex]?.id ??
+    targetTabId;
+  const rangeIds = getRangeTabIds(state.filteredTabs, anchor, targetTabId);
+  if (rangeIds.length === 0) return;
+
+  if (!options.additive) {
+    state.selectedTabIds.clear();
+  }
+  for (const id of rangeIds) {
+    state.selectedTabIds.add(id);
+  }
+  state.selectionAnchorTabId = anchor;
+  syncMultiSelectCardClasses();
+}
+
+export function selectAllVisibleTabs(): void {
+  if (state.viewMode !== "active" || state.history.active || state.webSearch.active) {
+    return;
+  }
+  for (const tab of state.filteredTabs) {
+    if (isSelectableTab(tab)) {
+      state.selectedTabIds.add(tab.id);
+    }
+  }
+  syncMultiSelectCardClasses();
+}
+
+export function getSelectedBulkTabIds(): number[] {
+  const existing = new Set<number>();
+  for (const tab of state.allTabs) {
+    if (isSelectableTab(tab)) existing.add(tab.id);
+  }
+  return Array.from(state.selectedTabIds).filter((id) => existing.has(id));
+}
+
+export function closeSelectedTabs(): void {
+  const ids = getSelectedBulkTabIds();
+  if (ids.length === 0) return;
+
+  const sessionId = state.overlaySessionId;
+  void sendRuntimeMessage<{
+    success?: boolean;
+    closedTabIds?: number[];
+    missingTabIds?: number[];
+    error?: string;
+  }>({ action: "closeTabs", tabIds: ids }).then((response) => {
+    if (!state.isOverlayVisible || state.overlaySessionId !== sessionId) return;
+    if (!response?.success) {
+      if (response?.error) showOverlayActionNotice(String(response.error));
+      return;
+    }
+
+    const closedIds = Array.isArray(response.closedTabIds)
+      ? response.closedTabIds.filter((id): id is number => typeof id === "number")
+      : [];
+    const missingIds = Array.isArray(response.missingTabIds)
+      ? response.missingTabIds.filter((id): id is number => typeof id === "number")
+      : [];
+    const removedIds = Array.from(new Set([...closedIds, ...missingIds]));
+    removeTabsFromAllLists(removedIds);
+    state.selectedTabIds.clear();
+    state.selectionAnchorTabId = null;
+
+    const query = state.domCache.searchBox?.value?.trim() || "";
+    state.filteredTabs = getFilteredActiveTabs(query);
+    syncFilteredViewAfterTabRemoval();
+    if (closedIds.length > 0) {
+      showOverlayActionNotice(
+        `Closed ${closedIds.length} ${closedIds.length === 1 ? "tab" : "tabs"}.`,
+        { durationMs: 2600 },
+      );
+    }
+    state.domCache.searchBox?.focus();
+  });
+}
+
+export function groupSelectedTabs(): void {
+  const ids = getSelectedBulkTabIds();
+  if (ids.length === 0) return;
+
+  const sessionId = state.overlaySessionId;
+  void sendRuntimeMessage<{
+    success?: boolean;
+    groupId?: number;
+    groupIds?: number[];
+    error?: string;
+  }>({ action: "groupTabs", tabIds: ids }).then(async (response) => {
+    if (!state.isOverlayVisible || state.overlaySessionId !== sessionId) return;
+    if (!response?.success) {
+      if (response?.error) showOverlayActionNotice(String(response.error));
+      return;
+    }
+
+    const getRes = await sendRuntimeMessage<{
+      success?: boolean;
+      tabs?: Tab[];
+      groups?: typeof state.groups;
+      currentWindowId?: number;
+      windows?: typeof state.windows;
+    }>({
+      action: "getTabsForFlow",
+      windowId: state.currentWindowId ?? undefined,
+    });
+
+    if (
+      !state.isOverlayVisible ||
+      state.overlaySessionId !== sessionId ||
+      !getRes?.success ||
+      !Array.isArray(getRes.tabs)
+    ) {
+      return;
+    }
+
+    state.allTabs = getRes.tabs;
+    state.groups = getRes.groups || [];
+    if (typeof getRes.currentWindowId === "number") {
+      state.currentWindowId = getRes.currentWindowId;
+    }
+    if (Array.isArray(getRes.windows)) {
+      state.windows = getRes.windows;
+    }
+    state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+    state.currentTabs = state.activeTabs;
+    state.selectedTabIds.clear();
+    state.selectionAnchorTabId = null;
+
+    const query = state.domCache.searchBox?.value?.trim() || "";
+    state.filteredTabs = getFilteredActiveTabs(query);
+    renderTabs(state.filteredTabs);
+    syncAllToolbars();
+    showOverlayActionNotice(
+      `Grouped ${ids.length} ${ids.length === 1 ? "tab" : "tabs"}.`,
+      { durationMs: 2600 },
+    );
+    state.domCache.searchBox?.focus();
+  });
+}
+
+export function togglePinSelectedTabs(): void {
+  const ids = getSelectedBulkTabIds();
+  if (ids.length === 0) return;
+
+  const selectedTabs = state.allTabs.filter(
+    (tab) => typeof tab.id === "number" && ids.includes(tab.id),
+  );
+  const allPinned = selectedTabs.length > 0 && selectedTabs.every((t) => Boolean(t.pinned));
+  const targetPinned = !allPinned;
+  const sessionId = state.overlaySessionId;
+
+  void sendRuntimeMessage<{
+    success?: boolean;
+    updated?: Array<{ tabId?: number; success?: boolean; pinned?: boolean; index?: number }>;
+    error?: string;
+  }>({ action: "setTabsPinned", tabIds: ids, pinned: targetPinned }).then((response) => {
+    if (!state.isOverlayVisible || state.overlaySessionId !== sessionId) return;
+    if (!response?.success) {
+      if (response?.error) showOverlayActionNotice(String(response.error));
+      return;
+    }
+
+    const updated = Array.isArray(response.updated) ? response.updated : [];
+    let count = 0;
+    for (const entry of updated) {
+      if (!entry?.success || typeof entry.tabId !== "number") continue;
+      count++;
+      updateTrackedTabState(entry.tabId, (tab) => {
+        tab.pinned = Boolean(entry.pinned);
+        if (typeof entry.index === "number") tab.index = entry.index;
+      });
+    }
+
+    state.allTabs = sortTabsPinnedFirst(state.allTabs);
+    state.activeTabs = getScopedTabs(state.allTabs, state.windowScope);
+    state.currentTabs = state.activeTabs;
+    const query = state.domCache.searchBox?.value?.trim() || "";
+    state.filteredTabs = getFilteredActiveTabs(query);
+    state.selectedTabIds.clear();
+    state.selectionAnchorTabId = null;
+    renderTabs(state.filteredTabs);
+    syncAllToolbars();
+    if (count > 0) {
+      showOverlayActionNotice(
+        `${targetPinned ? "Pinned" : "Unpinned"} ${count} ${count === 1 ? "tab" : "tabs"}.`,
+        { durationMs: 2600 },
+      );
+    }
+    state.domCache.searchBox?.focus();
+  });
+}
+
+export function toggleMuteSelectedTabs(): void {
+  const ids = getSelectedBulkTabIds();
+  if (ids.length === 0) return;
+
+  const selectedTabs = state.allTabs.filter(
+    (tab) => typeof tab.id === "number" && ids.includes(tab.id),
+  );
+  const allMuted =
+    selectedTabs.length > 0 && selectedTabs.every((t) => Boolean(t.mutedInfo?.muted));
+  const targetMuted = !allMuted;
+  const sessionId = state.overlaySessionId;
+
+  void sendRuntimeMessage<{
+    success?: boolean;
+    updated?: Array<{
+      tabId?: number;
+      success?: boolean;
+      muted?: boolean;
+      audible?: boolean;
+    }>;
+    error?: string;
+  }>({ action: "setTabsMuted", tabIds: ids, muted: targetMuted }).then((response) => {
+    if (!state.isOverlayVisible || state.overlaySessionId !== sessionId) return;
+    if (!response?.success) {
+      if (response?.error) showOverlayActionNotice(String(response.error));
+      return;
+    }
+
+    const updated = Array.isArray(response.updated) ? response.updated : [];
+    let count = 0;
+    for (const entry of updated) {
+      if (!entry?.success || typeof entry.tabId !== "number") continue;
+      count++;
+      updateTrackedTabState(entry.tabId, (tab) => {
+        tab.mutedInfo = {
+          ...(tab.mutedInfo || {}),
+          muted: Boolean(entry.muted),
+        };
+        tab.hasMedia = Boolean(tab.hasMedia || entry.muted);
+        if (typeof entry.audible === "boolean") {
+          tab.audible = entry.audible;
+        }
+      });
+      syncTabCardMediaState(entry.tabId);
+    }
+    state.selectedTabIds.clear();
+    state.selectionAnchorTabId = null;
+    syncMultiSelectCardClasses();
+    if (count > 0) {
+      showOverlayActionNotice(
+        `${targetMuted ? "Muted" : "Unmuted"} ${count} ${count === 1 ? "tab" : "tabs"}.`,
+        { durationMs: 2600 },
+      );
+    }
+    state.domCache.searchBox?.focus();
+  });
+}
+
+export function moveSelectedTabsToNewWindow(): void {
+  const ids = getSelectedBulkTabIds();
+  if (ids.length === 0) return;
+
+  const sessionId = state.overlaySessionId;
+  void sendRuntimeMessage<{
+    success?: boolean;
+    windowId?: number;
+    movedTabIds?: number[];
+    error?: string;
+  }>({ action: "moveTabsToNewWindow", tabIds: ids }).then((response) => {
+    if (!state.isOverlayVisible || state.overlaySessionId !== sessionId) return;
+    if (!response?.success) {
+      if (response?.error) showOverlayActionNotice(String(response.error));
+      return;
+    }
+    closeOverlay();
+  });
+}
+
+// ============================================================================
+// TAB SLEEPING / DISCARDING
+// ============================================================================
+
+function applyDiscardedTabsResponse(
+  response:
+    | {
+        success?: boolean;
+        discardedTabIds?: number[];
+        skippedCount?: number;
+        error?: string;
+      }
+    | null
+    | undefined,
+): void {
+  if (!response?.success) {
+    if (response?.error) showOverlayActionNotice(String(response.error));
+    return;
+  }
+
+  const discardedIds = Array.isArray(response.discardedTabIds)
+    ? response.discardedTabIds.filter((id): id is number => typeof id === "number")
+    : [];
+  const discardedSet = new Set(discardedIds);
+
+  if (discardedSet.size > 0) {
+    for (const id of discardedSet) {
+      updateTrackedTabState(id, (tab) => {
+        tab.discarded = true;
+        tab.isPlaying = false;
+        tab.audible = false;
+      });
+    }
+    renderTabs(state.filteredTabs);
+    syncAllToolbars();
+    showOverlayActionNotice(
+      discardedSet.size === 1
+        ? "Tab put to sleep to free memory."
+        : `Put ${discardedSet.size} tabs to sleep to free memory.`,
+      { durationMs: 3200 },
+    );
+  } else {
+    showOverlayActionNotice("No eligible background tabs could be put to sleep.", {
+      durationMs: 2800,
+    });
+  }
+}
+
+export function discardTab(tabId: number): void {
+  if (!tabId || typeof tabId !== "number") return;
+  const sessionId = state.overlaySessionId;
+  void sendRuntimeMessage<{
+    success?: boolean;
+    discardedTabIds?: number[];
+    skippedCount?: number;
+    error?: string;
+  }>({ action: "discardTabs", tabIds: [tabId] }).then((response) => {
+    if (!state.isOverlayVisible || state.overlaySessionId !== sessionId) return;
+    applyDiscardedTabsResponse(response);
+  });
+}
+
+export function sleepInactiveTabs(): void {
+  const ids = getSleepableInactiveTabIds(state.activeTabs, state.activeTabId);
+  if (ids.length === 0) {
+    showOverlayActionNotice("No inactive tabs to sleep.", { durationMs: 2600 });
+    return;
+  }
+  const sessionId = state.overlaySessionId;
+  void sendRuntimeMessage<{
+    success?: boolean;
+    discardedTabIds?: number[];
+    skippedCount?: number;
+    error?: string;
+  }>({ action: "discardTabs", tabIds: ids }).then((response) => {
+    if (!state.isOverlayVisible || state.overlaySessionId !== sessionId) return;
+    applyDiscardedTabsResponse(response);
+  });
 }

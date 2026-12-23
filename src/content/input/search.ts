@@ -373,6 +373,8 @@ export function handleSearch(e: Event) {
       }
       state.webSearch.active = false;
       state.history.active = false;
+      state.selectedTabIds.clear();
+      state.selectionAnchorTabId = null;
       resetLauncherSearchState();
       refreshCommandPalette(rawVal);
       return;
@@ -399,6 +401,8 @@ export function handleSearch(e: Event) {
     // History Mode: starts with ;
     if (query.startsWith(";")) {
       state.webSearch.active = false;
+      state.selectedTabIds.clear();
+      state.selectionAnchorTabId = null;
       resetLauncherSearchState();
       state.history.active = true;
       if (state.domCache.grid) {
@@ -427,6 +431,8 @@ export function handleSearch(e: Event) {
 
     // Web Search Mode: entered via Tab (no '?' prefix)
     if (state.viewMode !== "recent" && state.webSearch.active) {
+      state.selectedTabIds.clear();
+      state.selectionAnchorTabId = null;
       resetLauncherSearchState();
       const searchQuery = query;
       const webSearchTab = {
@@ -460,6 +466,8 @@ export function handleSearch(e: Event) {
     // Direct Bookmarks & History prefix mode: '@'
     if (state.viewMode === "active" && query.startsWith("@")) {
       const launcherQuery = query.slice(1).trim();
+      state.selectedTabIds.clear();
+      state.selectionAnchorTabId = null;
       state.launcherSearch.active = true;
       state.launcherSearch.mode = "prefix";
       state.launcherSearch.query = launcherQuery;
@@ -509,6 +517,7 @@ export function handleSearch(e: Event) {
     if (state.viewMode === "active") {
       state.filteredTabs = filterActiveTabs({
         allTabs: state.allTabs,
+        groups: state.groups,
         windowScope: state.windowScope,
         selectedGroupId: state.selectedGroupId,
         mediaFilterActive: state.mediaFilterActive,

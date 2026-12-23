@@ -6,7 +6,7 @@ import {
   isTabMediaCandidate,
   shouldShowWindowToggle,
 } from "../input/tab-filter";
-import { createCloseIcon } from "./icons";
+import { createCloseIcon, createCommandIcon } from "./icons";
 import { getEffectivePlaybackState } from "./rendering";
 
 let noticeTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -378,9 +378,150 @@ export function syncWindowToolbar(): void {
   });
 }
 
+export function syncBulkToolbar(): void {
+  const bulkBar = state.domCache.bulkBar;
+  if (!bulkBar) return;
+
+  const isVisible =
+    isPrimaryTabToolbarVisible() && state.selectedTabIds.size > 0;
+
+  if (!isVisible) {
+    bulkBar.classList.add("hidden");
+    bulkBar.replaceChildren();
+    return;
+  }
+
+  const selectedTabs = state.allTabs.filter(
+    (tab) =>
+      typeof tab.id === "number" &&
+      state.selectedTabIds.has(tab.id) &&
+      !tab.sessionId &&
+      !tab.isWebSearch &&
+      !tab.source,
+  );
+  const count = selectedTabs.length;
+  if (count === 0) {
+    bulkBar.classList.add("hidden");
+    bulkBar.replaceChildren();
+    return;
+  }
+
+  const allPinned = selectedTabs.every((tab) => Boolean(tab.pinned));
+  const allMuted = selectedTabs.every((tab) => Boolean(tab.mutedInfo?.muted));
+  const visibleSelectableCount = state.filteredTabs.filter(
+    (tab) =>
+      typeof tab.id === "number" &&
+      tab.id > 0 &&
+      !tab.sessionId &&
+      !tab.isWebSearch &&
+      !tab.source,
+  ).length;
+  const allVisibleSelected =
+    visibleSelectableCount > 0 &&
+    state.filteredTabs.every(
+      (tab) =>
+        !(typeof tab.id === "number" && tab.id > 0 && !tab.sessionId && !tab.isWebSearch && !tab.source) ||
+        state.selectedTabIds.has(tab.id),
+    );
+
+  bulkBar.replaceChildren();
+
+  const meta = document.createElement("div");
+  meta.className = "bulk-bar-meta";
+
+  const countEl = document.createElement("span");
+  countEl.className = "bulk-count-pill";
+  countEl.textContent = String(count);
+  countEl.title = `${count} ${count === 1 ? "tab" : "tabs"} selected`;
+  meta.appendChild(countEl);
+
+  const countLabel = document.createElement("span");
+  countLabel.className = "bulk-count-label";
+  countLabel.textContent = "selected";
+  meta.appendChild(countLabel);
+
+  if (!allVisibleSelected && visibleSelectableCount > 1) {
+    const selectAllBtn = document.createElement("button");
+    selectAllBtn.type = "button";
+    selectAllBtn.className = "bulk-text-btn";
+    selectAllBtn.dataset.bulkAction = "select-all";
+    selectAllBtn.textContent = `All ${visibleSelectableCount}`;
+    selectAllBtn.title = `Select all ${visibleSelectableCount} visible tabs`;
+    meta.appendChild(selectAllBtn);
+  }
+
+  const dividerStart = document.createElement("span");
+  dividerStart.className = "bulk-divider";
+  dividerStart.setAttribute("aria-hidden", "true");
+
+  const actions = document.createElement("div");
+  actions.className = "bulk-bar-actions";
+
+  const addActionBtn = (
+    action: string,
+    label: string,
+    iconName: "pin" | "mute" | "unmute" | "folder-plus" | "window" | "close",
+    title: string,
+    danger = false,
+  ) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `bulk-action-btn${danger ? " is-danger" : ""}`;
+    btn.dataset.bulkAction = action;
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+    btn.appendChild(createCommandIcon(iconName));
+    const text = document.createElement("span");
+    text.textContent = label;
+    btn.appendChild(text);
+    actions.appendChild(btn);
+  };
+
+  addActionBtn(
+    "pin",
+    allPinned ? "Unpin" : "Pin",
+    "pin",
+    allPinned ? "Unpin selected tabs" : "Pin selected tabs",
+  );
+  addActionBtn(
+    "mute",
+    allMuted ? "Unmute" : "Mute",
+    allMuted ? "unmute" : "mute",
+    allMuted ? "Unmute selected tabs" : "Mute selected tabs",
+  );
+  addActionBtn("group", "Group", "folder-plus", "Group selected tabs");
+  addActionBtn(
+    "move-window",
+    "Move",
+    "window",
+    "Move selected tabs to a new window",
+  );
+  addActionBtn("close", "Close", "close", "Close selected tabs (Del)", true);
+
+  const dividerEnd = document.createElement("span");
+  dividerEnd.className = "bulk-divider";
+  dividerEnd.setAttribute("aria-hidden", "true");
+
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "bulk-clear-btn";
+  clearBtn.dataset.bulkAction = "clear";
+  clearBtn.title = "Clear selection (Esc)";
+  clearBtn.setAttribute("aria-label", "Clear selection");
+  clearBtn.appendChild(createCloseIcon());
+
+  bulkBar.appendChild(meta);
+  bulkBar.appendChild(dividerStart);
+  bulkBar.appendChild(actions);
+  bulkBar.appendChild(dividerEnd);
+  bulkBar.appendChild(clearBtn);
+  bulkBar.classList.remove("hidden");
+}
+
 export function syncAllToolbars(): void {
   syncWindowToolbar();
   syncGroupsToolbar();
   syncMediaToolbar();
   syncDuplicatesToolbar();
+  syncBulkToolbar();
 }

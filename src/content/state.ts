@@ -16,6 +16,8 @@ export interface State {
   activeTabId: number | null;
   windowScope: WindowScope;
   selectedIndex: number;
+  selectedTabIds: Set<number>;
+  selectionAnchorTabId: number | null;
   isOverlayVisible: boolean;
   isQuickSwitchVisible: boolean;
   quickSwitchTabs: Tab[];
@@ -42,6 +44,7 @@ export interface State {
     windowBar?: HTMLElement | null;
     mediaBar?: HTMLElement | null;
     duplicatesBar?: HTMLElement | null;
+    bulkBar?: HTMLElement | null;
     noticeBar?: HTMLElement | null;
     commandPaletteBtn?: HTMLButtonElement | null;
     shortcutsScrim?: HTMLElement | null;
@@ -106,6 +109,8 @@ export const state: State = {
   activeTabId: null,
   windowScope: "all",
   selectedIndex: 0,
+  selectedTabIds: new Set<number>(),
+  selectionAnchorTabId: null,
   isOverlayVisible: false,
   isQuickSwitchVisible: false,
   quickSwitchTabs: [],
@@ -134,6 +139,7 @@ export const state: State = {
     windowBar: null,
     mediaBar: null,
     duplicatesBar: null,
+    bulkBar: null,
     noticeBar: null,
     commandPaletteBtn: null,
     shortcutsScrim: null,

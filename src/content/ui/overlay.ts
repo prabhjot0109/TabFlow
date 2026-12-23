@@ -1,9 +1,15 @@
 import { state, type Group, type Tab, type WindowInfo } from "../state";
 import {
+  clearMultiSelection,
   closeDuplicateTabs,
   closeOverlay,
+  closeSelectedTabs,
   getCachedLayoutViewMode,
+  groupSelectedTabs,
+  moveSelectedTabsToNewWindow,
+  openOptionsPageAndClose,
   pauseAllMediaTabs,
+  selectAllVisibleTabs,
   setLayoutViewMode,
   setViewMode,
   setWindowScope,
@@ -12,6 +18,8 @@ import {
   toggleGroupFilter,
   toggleMediaFilter,
   toggleMuteAllMediaTabs,
+  toggleMuteSelectedTabs,
+  togglePinSelectedTabs,
 } from "../actions";
 import {
   closeShortcutsPopover,
@@ -160,6 +168,12 @@ export function createOverlay(): void {
   grid.setAttribute("aria-label", "Open tabs");
   container.appendChild(grid);
 
+  const bulkBar = document.createElement("div");
+  bulkBar.className = "tab-flow-bulk-bar hidden";
+  bulkBar.setAttribute("role", "toolbar");
+  bulkBar.setAttribute("aria-label", "Bulk tab actions");
+  container.appendChild(bulkBar);
+
   const noticeBar = document.createElement("div");
   noticeBar.className = "tab-flow-notice hidden";
   noticeBar.setAttribute("role", "status");
@@ -236,8 +250,17 @@ export function createOverlay(): void {
   themeToggleBtn.dataset.action = "toggle-theme";
   syncThemeToggleButton(themeToggleBtn);
 
+  const settingsBtn = document.createElement("button");
+  settingsBtn.type = "button";
+  settingsBtn.className = "settings-toggle-btn";
+  settingsBtn.dataset.action = "open-settings";
+  settingsBtn.title = "Settings & optional permissions";
+  settingsBtn.setAttribute("aria-label", "Open settings");
+  settingsBtn.appendChild(createCommandIcon("settings"));
+
   footerRight.appendChild(commandPaletteBtn);
   footerRight.appendChild(themeToggleBtn);
+  footerRight.appendChild(settingsBtn);
   footerRight.appendChild(viewToggle);
 
   footerBar.appendChild(footerLeft);
@@ -372,9 +395,45 @@ export function createOverlay(): void {
     }
   });
 
+  bulkBar.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest(
+      "button[data-bulk-action]",
+    ) as HTMLButtonElement | null;
+    if (!btn) return;
+    switch (btn.dataset.bulkAction) {
+      case "select-all":
+        selectAllVisibleTabs();
+        searchBox.focus();
+        break;
+      case "clear":
+        clearMultiSelection();
+        searchBox.focus();
+        break;
+      case "close":
+        closeSelectedTabs();
+        break;
+      case "group":
+        groupSelectedTabs();
+        break;
+      case "pin":
+        togglePinSelectedTabs();
+        break;
+      case "mute":
+        toggleMuteSelectedTabs();
+        break;
+      case "move-window":
+        moveSelectedTabsToNewWindow();
+        break;
+    }
+  });
+
   themeToggleBtn.addEventListener("click", () => {
     toggleThemePreference();
     searchBox.focus();
+  });
+
+  settingsBtn.addEventListener("click", () => {
+    openOptionsPageAndClose();
   });
 
   unsubscribeOverlayTheme = subscribeThemePreference((pref) => {
@@ -450,6 +509,7 @@ export function createOverlay(): void {
     windowBar,
     mediaBar,
     duplicatesBar,
+    bulkBar,
     noticeBar,
     commandPaletteBtn,
     shortcutsScrim,
@@ -495,6 +555,8 @@ export function showTabFlow(
   state.duplicatesFilterActive = false;
   state.selectedGroupId = null;
   state.windowScope = "all";
+  state.selectedTabIds.clear();
+  state.selectionAnchorTabId = null;
   state.shortcutsOpen = false;
   resetCommandModeState();
 

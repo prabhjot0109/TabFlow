@@ -163,6 +163,52 @@ body {
   padding: 20px 22px;
 }
 
+.onboarding-card {
+  padding: 14px 18px;
+}
+
+.onboarding-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.onboarding-copy strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.onboarding-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.onboarding-card kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .card-header {
   margin-bottom: 16px;
 }

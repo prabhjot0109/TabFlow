@@ -1,11 +1,16 @@
 import { state } from "../state";
 import {
+  clearMultiSelection,
   closeOverlay,
+  closeSelectedTabs,
   copyTabUrl,
+  isSelectableTab,
+  selectRangeToTab,
   switchToTab,
   toggleMute,
   togglePin,
   togglePlayPause,
+  toggleTabSelection,
   controlTabMedia,
   closeTab,
   duplicateTab,
@@ -136,6 +141,25 @@ export function handleGridClick(e: MouseEvent) {
       return;
     }
 
+    // Handle direct click on selection dot/checkbox (works with or without Ctrl)
+    const selectBtn = target.closest(".tab-select-badge") as HTMLElement | null;
+    if (selectBtn) {
+      e.stopPropagation();
+      e.preventDefault();
+      const tabId = parseInt(selectBtn.dataset.tabId || "0", 10);
+      const card = selectBtn.closest(".tab-card") as HTMLElement | null;
+      const idx = parseInt(card?.dataset.tabIndex || "-1", 10);
+      if (tabId && !Number.isNaN(tabId)) {
+        if (idx >= 0) {
+          state.selectedIndex = idx;
+          updateSelection();
+        }
+        toggleTabSelection(tabId);
+        state.domCache.searchBox?.focus({ preventScroll: true });
+      }
+      return;
+    }
+
     // Handle tab card click
     const tabCard = target.closest(".tab-card") as HTMLElement;
     if (!tabCard) return;
@@ -166,6 +190,30 @@ export function handleGridClick(e: MouseEvent) {
 
     const tabId = parseInt(tabCard.dataset.tabId || "0");
     if (tabId && !Number.isNaN(tabId)) {
+      const idx = parseInt(tabCard.dataset.tabIndex || "-1", 10);
+      if (state.viewMode === "active" && !state.history.active && !state.webSearch.active) {
+        if (e.shiftKey) {
+          e.preventDefault();
+          const prevAnchor = state.filteredTabs[state.selectedIndex]?.id ?? null;
+          if (idx >= 0) {
+            state.selectedIndex = idx;
+            updateSelection();
+          }
+          selectRangeToTab(tabId, { fallbackAnchorTabId: prevAnchor });
+          state.domCache.searchBox?.focus({ preventScroll: true });
+          return;
+        }
+        if (e.ctrlKey || e.metaKey || state.selectedTabIds.size > 0) {
+          e.preventDefault();
+          if (idx >= 0) {
+            state.selectedIndex = idx;
+            updateSelection();
+          }
+          toggleTabSelection(tabId);
+          state.domCache.searchBox?.focus({ preventScroll: true });
+          return;
+        }
+      }
       switchToTab(tabId);
     } else {
       console.error("[Tab Flow] Invalid tab ID in card:", tabCard);
@@ -396,6 +444,10 @@ export function handleKeyDown(e: KeyboardEvent) {
       exitCommandMode({ focusSearch: true, preserveSelection: true });
       return;
     }
+    if (state.selectedTabIds.size > 0) {
+      clearMultiSelection();
+      return;
+    }
     closeOverlay();
     return;
   }
@@ -594,22 +646,36 @@ export function handleKeyDown(e: KeyboardEvent) {
 
       case "ArrowRight":
         e.preventDefault();
-        selectRight();
+        navigateWithOptionalRange(selectRight, e.shiftKey);
         break;
 
       case "ArrowLeft":
         e.preventDefault();
-        selectLeft();
+        navigateWithOptionalRange(selectLeft, e.shiftKey);
         break;
 
       case "ArrowDown":
         e.preventDefault();
-        selectDown();
+        navigateWithOptionalRange(selectDown, e.shiftKey);
         break;
 
       case "ArrowUp":
         e.preventDefault();
-        selectUp();
+        navigateWithOptionalRange(selectUp, e.shiftKey);
+        break;
+
+      case " ":
+        if (
+          state.viewMode === "active" &&
+          !state.launcherSearch.active &&
+          !state.webSearch.active
+        ) {
+          const tab = state.filteredTabs[state.selectedIndex];
+          if (isSelectableTab(tab)) {
+            e.preventDefault();
+            toggleTabSelection(tab.id);
+          }
+        }
         break;
 
       case "Delete":
@@ -617,14 +683,16 @@ export function handleKeyDown(e: KeyboardEvent) {
         if (
           state.viewMode !== "recent" &&
           !state.launcherSearch.active &&
-          state.filteredTabs.length > 0 &&
-          state.selectedIndex >= 0 &&
-          state.selectedIndex < state.filteredTabs.length
+          state.filteredTabs.length > 0
         ) {
           e.preventDefault();
-          const tab = state.filteredTabs[state.selectedIndex];
-          if (tab?.id) {
-            closeTab(tab.id);
+          if (state.selectedTabIds.size > 0) {
+            closeSelectedTabs();
+          } else {
+            const tab = state.filteredTabs[state.selectedIndex];
+            if (tab?.id) {
+              closeTab(tab.id);
+            }
           }
         }
         break;
@@ -819,18 +887,36 @@ export function handleSearchKeydown(e: KeyboardEvent) {
       return;
     }
 
-    // Delete key: Close selected tab even from search box
+    // Delete key: Close selected tab(s) even from search box
     if (e.key === "Delete") {
       e.preventDefault();
       if (
         state.viewMode !== "recent" &&
         !state.launcherSearch.active &&
-        state.filteredTabs.length > 0 &&
-        state.selectedIndex >= 0 &&
-        state.selectedIndex < state.filteredTabs.length
+        state.filteredTabs.length > 0
+      ) {
+        if (state.selectedTabIds.size > 0) {
+          closeSelectedTabs();
+        } else {
+          const tab = state.filteredTabs[state.selectedIndex];
+          if (tab?.id) closeTab(tab.id);
+        }
+      }
+      return;
+    }
+
+    // Ctrl+Space / Cmd+Space toggles multi-selection while staying in search box
+    if (e.key === " " && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (
+        state.viewMode === "active" &&
+        !state.launcherSearch.active &&
+        !state.webSearch.active
       ) {
         const tab = state.filteredTabs[state.selectedIndex];
-        if (tab?.id) closeTab(tab.id);
+        if (isSelectableTab(tab)) {
+          e.preventDefault();
+          toggleTabSelection(tab.id);
+        }
       }
       return;
     }
@@ -841,31 +927,31 @@ export function handleSearchKeydown(e: KeyboardEvent) {
       return;
     }
 
-    // Arrow Down: Move to next item
+    // Arrow Down: Move to next item (Shift extends multi-select range)
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      selectDown();
+      navigateWithOptionalRange(selectDown, e.shiftKey);
       return;
     }
 
-    // Arrow Up: Move to previous item
+    // Arrow Up: Move to previous item (Shift extends multi-select range)
     if (e.key === "ArrowUp") {
       e.preventDefault();
-      selectUp();
+      navigateWithOptionalRange(selectUp, e.shiftKey);
       return;
     }
 
-    // Arrow Right: Move to next item
+    // Arrow Right: Move to next item (Shift extends multi-select range)
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      selectRight();
+      navigateWithOptionalRange(selectRight, e.shiftKey);
       return;
     }
 
-    // Arrow Left: Move to previous item
+    // Arrow Left: Move to previous item (Shift extends multi-select range)
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      selectLeft();
+      navigateWithOptionalRange(selectLeft, e.shiftKey);
       return;
     }
 
@@ -893,6 +979,32 @@ export function handleSearchKeydown(e: KeyboardEvent) {
     }
   } catch (error) {
     console.error("[Tab Flow] Error in handleSearchKeydown:", error);
+  }
+}
+
+function navigateWithOptionalRange(
+  moveFn: () => void,
+  extendSelection: boolean,
+): void {
+  const canMultiSelect =
+    extendSelection &&
+    state.viewMode === "active" &&
+    !state.history.active &&
+    !state.webSearch.active &&
+    !state.launcherSearch.active;
+  const previousTab = canMultiSelect
+    ? state.filteredTabs[state.selectedIndex]
+    : undefined;
+  const fallbackAnchorTabId = isSelectableTab(previousTab)
+    ? previousTab.id
+    : null;
+
+  moveFn();
+
+  if (!canMultiSelect) return;
+  const nextTab = state.filteredTabs[state.selectedIndex];
+  if (isSelectableTab(nextTab)) {
+    selectRangeToTab(nextTab.id, { fallbackAnchorTabId });
   }
 }
 

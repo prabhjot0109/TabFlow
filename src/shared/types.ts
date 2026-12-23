@@ -23,6 +23,7 @@ export interface Tab {
   sessionId?: string;
   pinned?: boolean;
   active?: boolean;
+  discarded?: boolean;
   audible?: boolean;
   hasMedia?: boolean;
   isPlaying?: boolean;

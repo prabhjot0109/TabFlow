@@ -15,6 +15,8 @@ import {
   createCommandIcon,
   createGoogleLogoIcon,
   createMediaButton,
+  SVG_CHECK_TEMPLATE,
+  SVG_MOON_TEMPLATE,
   SVG_MUTE_TEMPLATE,
   SVG_NEXT_TEMPLATE,
   SVG_PAUSE_TEMPLATE,
@@ -290,6 +292,7 @@ export function renderTabsStandard(tabs: Tab[]) {
   lastSelectedCardEl = null;
   grid.textContent = "";
   grid.classList.remove("virtual-list", "command-mode");
+  grid.classList.toggle("has-multi-select", state.selectedTabIds.size > 0);
   grid.style.minHeight = "";
   invalidateGridColumnCache(grid);
 
@@ -357,6 +360,7 @@ export function renderTabsVirtual(tabs: Tab[]) {
 
   grid.classList.remove("command-mode");
   grid.classList.add("virtual-list");
+  grid.classList.toggle("has-multi-select", state.selectedTabIds.size > 0);
   attachVirtualScroll(grid);
   lastRenderedLayoutSignature = "virtual";
 
@@ -566,6 +570,24 @@ export function createTabCard(
   classList.add(hasValidScreenshot ? "has-screenshot" : "has-favicon");
   if (index === state.selectedIndex) classList.add("selected");
   if (tab.pinned) classList.add("pinned");
+  if (tab.discarded && !isRecentItem && !tab.isWebSearch && !tab.source) {
+    classList.add("is-discarded");
+  }
+  const isMultiSelectable =
+    showControls &&
+    !isRecentItem &&
+    !tab.isWebSearch &&
+    !tab.source &&
+    typeof tab.id === "number" &&
+    tab.id > 0;
+  const isMultiSelected =
+    isMultiSelectable && state.selectedTabIds.has(tab.id as number);
+  if (isMultiSelected) {
+    classList.add("is-multi-selected");
+  }
+  if (isMultiSelectable && state.selectedTabIds.size > 0) {
+    tabCard.setAttribute("aria-checked", String(isMultiSelected));
+  }
   if (isRecentItem) classList.add("recent-item");
   if (tab.source) classList.add("launcher-item");
   if (markCurrent && isCurrentActiveTab(tab, state.activeTabId)) {
@@ -660,6 +682,21 @@ export function createTabCard(
       urlEl.title = tabUrl;
       urlEl.style.display = "";
     }
+  }
+
+  // Sleeping / discarded tab indicator
+  if (tab.discarded && !isRecentItem && !tab.isWebSearch && !tab.source) {
+    const header = tabCard.querySelector(".tab-header") as HTMLElement;
+    const sleepBadge = document.createElement("span");
+    sleepBadge.className = "sleeping-badge";
+    sleepBadge.title = "Sleeping tab (unloaded from memory)";
+    sleepBadge.setAttribute("aria-label", "Sleeping");
+    sleepBadge.appendChild(cloneSVG(SVG_MOON_TEMPLATE));
+    const sleepLabel = document.createElement("span");
+    sleepLabel.className = "sleeping-badge-label";
+    sleepLabel.textContent = "Sleep";
+    sleepBadge.appendChild(sleepLabel);
+    header.appendChild(sleepBadge);
   }
 
   // Group pill
@@ -775,6 +812,25 @@ export function createTabCard(
     if (isMuted) classList.add("is-muted");
 
     closeBtn.dataset.tabId = String(tab.id);
+
+    if (isMultiSelectable) {
+      const selectBadge = document.createElement("button");
+      selectBadge.type = "button";
+      selectBadge.className = "tab-select-badge";
+      selectBadge.dataset.action = "toggle-select";
+      selectBadge.dataset.tabId = String(tab.id);
+      selectBadge.tabIndex = -1;
+      selectBadge.setAttribute("aria-pressed", String(isMultiSelected));
+      selectBadge.setAttribute(
+        "aria-label",
+        isMultiSelected ? `Deselect ${tabTitle}` : `Select ${tabTitle}`,
+      );
+      selectBadge.title = isMultiSelected
+        ? "Deselect tab"
+        : "Select tab (Space / Ctrl+Click)";
+      selectBadge.appendChild(cloneSVG(SVG_CHECK_TEMPLATE));
+      tabCard.insertBefore(selectBadge, thumbnail);
+    }
 
     if (tab.pinned) {
       const pinBadge = document.createElement("span");
@@ -1005,7 +1061,7 @@ export function cleanupTabRendering() {
   if (!grid) return;
 
   grid.textContent = "";
-  grid.classList.remove("virtual-list", "search-mode", "recent-mode", "command-mode");
+  grid.classList.remove("virtual-list", "search-mode", "recent-mode", "command-mode", "has-multi-select");
   grid.style.minHeight = "";
   grid.removeAttribute("aria-activedescendant");
   state.domCache.searchBox?.removeAttribute("aria-activedescendant");
@@ -1417,6 +1473,7 @@ export function renderLauncherEmptyState(options: {
   lastVirtualTabsRef = null;
   grid.textContent = "";
   grid.classList.remove("virtual-list", "command-mode");
+  grid.classList.toggle("has-multi-select", state.selectedTabIds.size > 0);
   grid.style.minHeight = "";
 
   const empty = document.createElement("div");

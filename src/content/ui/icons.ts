@@ -72,8 +72,12 @@ const SVG_COPY_TEMPLATE = createSVGTemplate([
   { tag: "path", attrs: { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" } },
 ]);
 
-const SVG_CHECK_TEMPLATE = createSVGTemplate([
+export const SVG_CHECK_TEMPLATE = createSVGTemplate([
   { tag: "polyline", attrs: { points: "20 6 9 17 4 12" } },
+]);
+
+export const SVG_MOON_TEMPLATE = createSVGTemplate([
+  { tag: "path", attrs: { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" } },
 ]);
 
 export const SVG_PIN_TEMPLATE = createSVGTemplate([
@@ -194,6 +198,7 @@ const COMMAND_ICON_MAP: Record<CommandIconName, SVGSVGElement> = {
   terminal: SVG_TERMINAL_TEMPLATE,
   settings: SVG_SETTINGS_TEMPLATE,
   group: SVG_LAYERS_TEMPLATE,
+  moon: SVG_MOON_TEMPLATE,
 };
 
 export function cloneSVG(template: SVGSVGElement): SVGSVGElement {

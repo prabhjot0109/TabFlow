@@ -3,6 +3,8 @@ import { getGroupColor } from "../../shared/colors.ts";
 import {
   findDuplicateTabs,
   fuzzyMatch,
+  getSleepableInactiveTabIds,
+  isTabDiscardable,
   isTabMediaCandidate,
   type WindowScope,
 } from "./tab-filter.ts";
@@ -20,6 +22,7 @@ export type BuiltinCommandId =
   | "duplicate-tab"
   | "toggle-pin"
   | "create-group"
+  | "discard-tab"
   | "close-tab"
   | "media-play-pause"
   | "media-mute-toggle"
@@ -36,6 +39,7 @@ export type BuiltinCommandId =
   | "toggle-media-filter"
   | "toggle-duplicates-filter"
   | "close-duplicates"
+  | "sleep-inactive-tabs"
   | "clear-filters"
   | "open-shortcuts"
   | "open-command-mode"
@@ -71,7 +75,8 @@ export type CommandIconName =
   | "keyboard"
   | "terminal"
   | "settings"
-  | "group";
+  | "group"
+  | "moon";
 
 export interface CommandContext {
   targetTab: Tab | null;
@@ -153,6 +158,12 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
   const playingTabs = mediaTabs.filter((tab) => getEffectivePlayback(tab));
   const anyUnmuted = mediaTabs.some((tab) => !tab.mutedInfo?.muted);
   const duplicates = findDuplicateTabs(context.activeTabs, context.activeTabId);
+  const canDiscardTarget =
+    canActOnOpenTab && isTabDiscardable(target, context.activeTabId);
+  const sleepableIds = getSleepableInactiveTabIds(
+    context.activeTabs,
+    context.activeTabId,
+  );
 
   const hasAnyFilter =
     context.selectedGroupId !== null ||
@@ -236,6 +247,25 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
       disabledReason: "Select an open tab",
       showInPalette: true,
       showInCheatSheet: true,
+    },
+    {
+      id: "discard-tab",
+      category: "selected-tab",
+      categoryLabel: CATEGORY_LABELS["selected-tab"],
+      title: target?.discarded ? "Tab Already Sleeping" : "Discard / Sleep Tab",
+      subtitle: "Unload from RAM to free memory",
+      icon: "moon",
+      keywords: ["sleep", "discard", "suspend", "freeze", "ram", "memory", "unload"],
+      enabled: canDiscardTarget,
+      disabledReason: target?.discarded
+        ? "Tab is already sleeping"
+        : target?.active || target?.id === context.activeTabId
+          ? "Cannot sleep the active tab"
+          : target?.audible
+            ? "Cannot sleep a tab playing audio"
+            : "Select an inactive open tab",
+      showInPalette: true,
+      showInCheatSheet: false,
     },
     {
       id: "close-tab",
@@ -513,6 +543,32 @@ export function buildCommands(context: CommandContext): ResolvedCommand[] {
       showInPalette: true,
       showInCheatSheet: false,
       danger: duplicates.duplicateCount > 0,
+    },
+    {
+      id: "sleep-inactive-tabs",
+      category: "cleanup",
+      categoryLabel: CATEGORY_LABELS.cleanup,
+      title: "Sleep Inactive Tabs",
+      subtitle: "Unload background unpinned tabs from memory",
+      badge:
+        sleepableIds.length > 0
+          ? `${sleepableIds.length} ${sleepableIds.length === 1 ? "tab" : "tabs"}`
+          : undefined,
+      icon: "moon",
+      keywords: [
+        "sleep",
+        "discard",
+        "inactive",
+        "background",
+        "memory",
+        "ram",
+        "suspend",
+        "hibernate",
+      ],
+      enabled: context.viewMode === "active" && sleepableIds.length > 0,
+      disabledReason: "No inactive tabs to sleep",
+      showInPalette: true,
+      showInCheatSheet: false,
     },
     {
       id: "clear-filters",

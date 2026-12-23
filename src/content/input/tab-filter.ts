@@ -1,4 +1,4 @@
-import type { Tab, WindowInfo } from "../../shared/types.ts";
+import type { Group, Tab, WindowInfo } from "../../shared/types.ts";
 
 export type WindowScope = "all" | number;
 
@@ -335,8 +335,64 @@ export function findDuplicateTabs(
   };
 }
 
+export function isTabDiscardable(
+  tab: Tab | null | undefined,
+  activeTabId?: number | null,
+): boolean {
+  if (
+    !tab ||
+    typeof tab.id !== "number" ||
+    tab.id <= 0 ||
+    tab.sessionId ||
+    tab.isWebSearch ||
+    tab.source
+  ) {
+    return false;
+  }
+  if (tab.discarded || tab.audible || tab.active) return false;
+  if (typeof activeTabId === "number" && tab.id === activeTabId) return false;
+  return true;
+}
+
+export function getSleepableInactiveTabIds(
+  tabs: ReadonlyArray<Tab>,
+  activeTabId?: number | null,
+): number[] {
+  return tabs
+    .filter((tab) => isTabDiscardable(tab, activeTabId) && !tab.pinned)
+    .map((tab) => tab.id as number);
+}
+
+export function getRangeTabIds(
+  tabs: ReadonlyArray<Tab>,
+  anchorTabId: number | null | undefined,
+  targetTabId: number | null | undefined,
+): number[] {
+  if (typeof targetTabId !== "number" || targetTabId <= 0) return [];
+  const targetIdx = tabs.findIndex((tab) => tab.id === targetTabId);
+  if (targetIdx === -1) return [];
+
+  const anchorIdx =
+    typeof anchorTabId === "number"
+      ? tabs.findIndex((tab) => tab.id === anchorTabId)
+      : -1;
+  if (anchorIdx === -1) return [targetTabId];
+
+  const start = Math.min(anchorIdx, targetIdx);
+  const end = Math.max(anchorIdx, targetIdx);
+  const ids: number[] = [];
+  for (let i = start; i <= end; i++) {
+    const id = tabs[i]?.id;
+    if (typeof id === "number" && id > 0) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
 export function filterActiveTabs(options: {
   allTabs: Tab[];
+  groups?: ReadonlyArray<Pick<Group, "id" | "title">>;
   windowScope: WindowScope;
   selectedGroupId: number | null;
   mediaFilterActive: boolean;
@@ -346,6 +402,7 @@ export function filterActiveTabs(options: {
 }): Tab[] {
   const {
     allTabs,
+    groups = [],
     windowScope,
     selectedGroupId,
     mediaFilterActive,
@@ -402,11 +459,24 @@ export function filterActiveTabs(options: {
     });
   }
 
+  const groupTitleMap = new Map<number, string>();
+  for (const group of groups) {
+    const title = group?.title?.trim();
+    if (title) {
+      groupTitleMap.set(group.id, title);
+    }
+  }
+
   return baseTabs
     .map((tab) => {
+      const groupTitle =
+        typeof tab.groupId === "number" && tab.groupId !== -1
+          ? groupTitleMap.get(tab.groupId)
+          : undefined;
       const bestMatch = matchTabFields(
         [
           { text: tab.title, weight: 5 },
+          { text: groupTitle, weight: 2 },
           { text: tab.url, weight: 0 },
         ],
         trimmedQuery,
