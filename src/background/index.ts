@@ -618,10 +618,12 @@ async function handleQuickSwitch(
       return;
     }
 
-    const { tabs: tabsData, groups: groupsData } = await buildQuickSwitchPayload(
-      targetWindowId,
-      screenshotCache,
-    );
+    const {
+      tabs: tabsData,
+      groups: groupsData,
+      currentWindowId,
+      windows,
+    } = await buildQuickSwitchPayload(targetWindowId, screenshotCache);
 
     // For protected or unscriptable pages, open popup window fallback that runs
     // the same quick-switch overlay behavior as injected pages.
@@ -631,6 +633,8 @@ async function handleQuickSwitch(
         tabs: tabsData,
         groups: groupsData,
         activeTabId: activeTab.id,
+        currentWindowId,
+        windows,
         invokedViaAltShortcut,
       });
       return;
@@ -643,6 +647,8 @@ async function handleQuickSwitch(
         tabs: tabsData,
         groups: groupsData,
         activeTabId: activeTab.id,
+        currentWindowId,
+        windows,
         invokedViaAltShortcut,
       });
     } catch (error) {
@@ -657,6 +663,8 @@ async function handleQuickSwitch(
         tabs: tabsData,
         groups: groupsData,
         activeTabId: activeTab.id,
+        currentWindowId,
+        windows,
         invokedViaAltShortcut,
       });
       return;

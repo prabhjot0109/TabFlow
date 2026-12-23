@@ -6,8 +6,6 @@ export type QuickSwitchKeyLike = {
 };
 
 export const QUICK_SWITCH_PENDING_RELEASE_MS = 1500;
-export const QUICK_SWITCH_UNTRACKED_ALT_COMMIT_MS = 300;
-export const QUICK_SWITCH_UNTRACKED_ALT_CYCLE_COMMIT_MS = 400;
 
 export function isAltKeyEvent(event: QuickSwitchKeyLike): boolean {
   return (
@@ -57,6 +55,8 @@ export function shouldCommitOnQuickSwitchKeyDown(
   if (
     event.key === "Escape" ||
     event.key === "Enter" ||
+    event.key === "Tab" ||
+    event.key === "Delete" ||
     event.key === "ArrowUp" ||
     event.key === "ArrowDown" ||
     event.key === "ArrowLeft" ||
@@ -90,18 +90,6 @@ export function shouldCommitBecauseAltReleasedBeforeShow(
     return false;
   }
   return now - releasedAt <= maxAgeMs;
-}
-
-export function shouldStartUntrackedAltAutoCommit(options: {
-  invokedViaAltShortcut: boolean;
-  altHeld: boolean;
-  releasedBeforeShow: boolean;
-}): boolean {
-  return (
-    options.invokedViaAltShortcut &&
-    !options.altHeld &&
-    !options.releasedBeforeShow
-  );
 }
 
 export function shortcutUsesAlt(shortcut: string | undefined): boolean {

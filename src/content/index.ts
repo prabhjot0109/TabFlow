@@ -62,12 +62,14 @@ const handleExtensionMessage = (
     // Quick switch (Alt+Q) - Alt+Tab style without search bar
     if (state.isQuickSwitchVisible) {
       // Cycle to next tab
-      advanceQuickSwitchSelection(1, { fromShortcutCycle: true });
+      advanceQuickSwitchSelection(1);
       sendResponse({ success: true, advanced: true });
       return true;
     }
     showQuickSwitch(request.tabs, request.activeTabId, request.groups, {
       invokedViaAltShortcut: request.invokedViaAltShortcut,
+      currentWindowId: request.currentWindowId,
+      windows: request.windows,
     });
     sendResponse({ success: true });
   } else if (request.action === "quickSwitchCycleIfOpen") {
@@ -76,7 +78,7 @@ const handleExtensionMessage = (
       sendResponse({ success: true, advanced: false });
       return true;
     }
-    advanceQuickSwitchSelection(1, { fromShortcutCycle: true });
+    advanceQuickSwitchSelection(1);
     sendResponse({ success: true, advanced: true });
     return true;
   }

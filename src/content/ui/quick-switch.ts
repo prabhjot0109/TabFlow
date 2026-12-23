@@ -1,4 +1,4 @@
-import { state, type Group, type Tab } from "../state";
+import { state, type Group, type Tab, type WindowInfo } from "../state";
 import { closeOverlay } from "../actions";
 import { applyThemeAttribute, subscribeThemePreference } from "../../shared/theme";
 import { quickSwitchViewMode, type LayoutViewMode } from "../../shared/view-mode";
@@ -7,8 +7,6 @@ import { releaseTabPayloadState } from "../memory";
 import * as focus from "../input/focus";
 import { getInitialSelectedIndex } from "../input/tab-filter";
 import {
-  QUICK_SWITCH_UNTRACKED_ALT_COMMIT_MS,
-  QUICK_SWITCH_UNTRACKED_ALT_CYCLE_COMMIT_MS,
   isAltKeyEvent,
   shouldCommitBecauseAltReleasedBeforeShow,
   shouldCommitOnQuickSwitchKeyDown,
@@ -16,7 +14,6 @@ import {
   shouldCommitOnQuickSwitchPointer,
   shouldObserveAltDownFromKeyEvent,
   shouldObserveAltUpFromKeyUp,
-  shouldStartUntrackedAltAutoCommit,
 } from "../input/quick-switch-alt";
 import { createCommandIcon } from "./icons";
 import { applyPanelStyleContract, syncPanelDensity } from "./panel-layout";
@@ -56,7 +53,6 @@ let quickSwitchAltReleasedBeforeShow = false;
 let quickSwitchAltReleasedAt = 0;
 let quickSwitchCommitTimer: ReturnType<typeof setTimeout> | null = null;
 let quickSwitchCommitScheduled = false;
-let quickSwitchUntrackedAltTimer: ReturnType<typeof setTimeout> | null = null;
 let quickSwitchInvokedViaAlt = true;
 let quickSwitchRenderFrame: number | null = null;
 let quickSwitchCloseHandler: ((commitPromise?: Promise<void>) => void) | null =
@@ -75,36 +71,10 @@ export function noteQuickSwitchInvocationStarting(): void {
   quickSwitchAltReleasedAt = 0;
 }
 
-function clearQuickSwitchUntrackedAltTimer(): void {
-  if (quickSwitchUntrackedAltTimer) {
-    clearTimeout(quickSwitchUntrackedAltTimer);
-    quickSwitchUntrackedAltTimer = null;
-  }
-}
-
-function scheduleQuickSwitchUntrackedAltCommit(delayMs: number): void {
-  clearQuickSwitchUntrackedAltTimer();
-  if (
-    !state.isQuickSwitchVisible ||
-    !quickSwitchInvokedViaAlt ||
-    quickSwitchAltHeld
-  ) {
-    return;
-  }
-
-  quickSwitchUntrackedAltTimer = setTimeout(() => {
-    quickSwitchUntrackedAltTimer = null;
-    if (state.isQuickSwitchVisible && !quickSwitchAltHeld) {
-      scheduleQuickSwitchCommit();
-    }
-  }, delayMs);
-}
-
 function noteQuickSwitchAltDown(): void {
   quickSwitchAltHeld = true;
   quickSwitchSawAltModifier = true;
   quickSwitchAltReleasedBeforeShow = false;
-  clearQuickSwitchUntrackedAltTimer();
 }
 
 function noteQuickSwitchAltUp(): void {
@@ -166,7 +136,6 @@ function clearQuickSwitchCommitTimer(): void {
 
 function scheduleQuickSwitchCommit(): void {
   if (!state.isQuickSwitchVisible || quickSwitchCommitScheduled) return;
-  clearQuickSwitchUntrackedAltTimer();
 
   const elapsed = Date.now() - quickSwitchReadyTime;
   if (elapsed < QUICK_SWITCH_MIN_DISPLAY_MS) {
@@ -306,7 +275,9 @@ function createQuickSwitchOverlay(): void {
   helpText.setAttribute("aria-atomic", "true");
   const quickSwitchHelp = [
     { keys: ["Alt+Q"], action: "Cycle" },
-    { keys: ["↑↓"], action: "Navigate" },
+    { keys: ["Tab"], action: "Next" },
+    { keys: ["Shift+Tab"], action: "Prev" },
+    { keys: ["Del"], action: "Close" },
     { keys: ["Alt"], action: "Release to Switch" },
     { keys: ["Esc"], action: "Cancel" },
   ];
@@ -494,21 +465,12 @@ export function updateQuickSwitchSelection(forceRefresh = false): void {
   quickSwitchLastSelectedIndex = selectedIndex;
 }
 
-export function advanceQuickSwitchSelection(
-  step: number,
-  options: { fromShortcutCycle?: boolean } = {},
-): void {
+export function advanceQuickSwitchSelection(step: number): void {
   if (!state.quickSwitchTabs || state.quickSwitchTabs.length === 0) return;
 
   const total = state.quickSwitchTabs.length;
   state.selectedIndex = (state.selectedIndex + step + total) % total;
   updateQuickSwitchSelection();
-
-  if (options.fromShortcutCycle && quickSwitchUntrackedAltTimer !== null) {
-    scheduleQuickSwitchUntrackedAltCommit(
-      QUICK_SWITCH_UNTRACKED_ALT_CYCLE_COMMIT_MS,
-    );
-  }
 }
 
 function advanceQuickSwitchSelectionDown(): void {
@@ -579,7 +541,6 @@ function closeQuickSwitchInternal(commitPromise?: Promise<void>): void {
   quickSwitchAltReleasedBeforeShow = false;
   quickSwitchInvokedViaAlt = true;
   clearQuickSwitchCommitTimer();
-  clearQuickSwitchUntrackedAltTimer();
 
   if (quickSwitchOverlay) {
     hideOverlayFromTopLayer(quickSwitchOverlay);
@@ -603,13 +564,34 @@ const QUICK_SWITCH_ARROW_HANDLERS: Record<string, () => void> = {
   ArrowLeft: () => advanceQuickSwitchSelection(-1),
 };
 
+function closeSelectedQuickSwitchTab(): void {
+  const index = state.selectedIndex;
+  const tab =
+    state.quickSwitchTabs.length > 0 && index >= 0
+      ? state.quickSwitchTabs[index]
+      : undefined;
+  const tabId = tab?.id;
+  if (typeof tabId !== "number") return;
+
+  void sendRuntimeMessage({ action: "closeTab", tabId });
+
+  const remaining = state.quickSwitchTabs.filter((item) => item.id !== tabId);
+  if (remaining.length === 0) {
+    closeQuickSwitch();
+    return;
+  }
+
+  state.quickSwitchTabs = remaining;
+  state.selectedIndex = Math.min(index, remaining.length - 1);
+  renderQuickSwitchTabs(remaining);
+}
+
 function handleQuickSwitchKeyDown(e: KeyboardEvent): void {
   if (!state.isQuickSwitchVisible) return;
 
   if (shouldObserveAltDownFromKeyEvent(e)) {
     noteQuickSwitchAltDown();
   } else if (shouldCommitOnQuickSwitchKeyDown(e, quickSwitchSawAltModifier)) {
-    clearQuickSwitchUntrackedAltTimer();
     e.preventDefault();
     e.stopPropagation();
     scheduleQuickSwitchCommit();
@@ -625,9 +607,22 @@ function handleQuickSwitchKeyDown(e: KeyboardEvent): void {
     return;
   }
 
+  if (e.key === "Tab") {
+    e.preventDefault();
+    e.stopPropagation();
+    advanceQuickSwitchSelection(e.shiftKey ? -1 : 1);
+    return;
+  }
+
+  if (e.key === "Delete") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeSelectedQuickSwitchTab();
+    return;
+  }
+
   const arrowHandler = QUICK_SWITCH_ARROW_HANDLERS[e.key];
   if (arrowHandler) {
-    clearQuickSwitchUntrackedAltTimer();
     e.preventDefault();
     e.stopPropagation();
     arrowHandler();
@@ -648,13 +643,11 @@ function sendSwitchToTabMessage(tabId: number): Promise<void> {
 
 function commitQuickSwitchTab(tabId: number): void {
   clearQuickSwitchCommitTimer();
-  clearQuickSwitchUntrackedAltTimer();
   closeQuickSwitchInternal(sendSwitchToTabMessage(tabId));
 }
 
 function switchToQuickSwitchSelected(): void {
   clearQuickSwitchCommitTimer();
-  clearQuickSwitchUntrackedAltTimer();
   const tab =
     state.quickSwitchTabs.length > 0 && state.selectedIndex >= 0
       ? state.quickSwitchTabs[state.selectedIndex]
@@ -692,7 +685,11 @@ export async function showQuickSwitch(
   tabs: Tab[],
   activeTabId: number | null | undefined,
   groups: Group[] = [],
-  options: { invokedViaAltShortcut?: boolean } = {},
+  options: {
+    invokedViaAltShortcut?: boolean;
+    currentWindowId?: number | null;
+    windows?: WindowInfo[];
+  } = {},
 ): Promise<void> {
   installQuickSwitchAltTracking();
 
@@ -709,9 +706,17 @@ export async function showQuickSwitch(
 
   updateQuickSwitchViewUI();
 
+  const resolvedCurrentWindowId =
+    typeof options.currentWindowId === "number"
+      ? options.currentWindowId
+      : (tabs.find((tab) => tab.id === activeTabId)?.windowId ?? null);
+
   state.isQuickSwitchVisible = true;
   state.quickSwitchTabs = tabs;
   state.groups = groups;
+  state.currentWindowId = resolvedCurrentWindowId;
+  state.activeTabId = typeof activeTabId === "number" ? activeTabId : null;
+  state.windows = Array.isArray(options.windows) ? options.windows : [];
   quickSwitchInvokedViaAlt = options.invokedViaAltShortcut ?? true;
   if (quickSwitchAltHeld) {
     quickSwitchSawAltModifier = true;
@@ -745,16 +750,9 @@ export async function showQuickSwitch(
 
   if (hasRecentPreShowRelease) {
     scheduleQuickSwitchCommit();
-  } else if (
-    shouldStartUntrackedAltAutoCommit({
-      invokedViaAltShortcut: quickSwitchInvokedViaAlt,
-      altHeld: quickSwitchAltHeld,
-      releasedBeforeShow: false,
-    })
-  ) {
-    quickSwitchSawAltModifier = true;
-    scheduleQuickSwitchUntrackedAltCommit(
-      QUICK_SWITCH_UNTRACKED_ALT_COMMIT_MS,
-    );
   }
+  // Never start a blind auto-commit timer when Alt wasn't observed before show:
+  // on first press (freshly injected content script) or in the popup fallback,
+  // Chrome consumes the initial Alt+Q keydown, so the user may still be holding
+  // Alt to browse or cycle tabs. Commit happens on real Alt keyup, Enter, or click.
 }

@@ -64,12 +64,7 @@ async function requestTabsFromBackground(): Promise<FlowPayload | null> {
     const activeTabId =
       typeof response.activeTabId === "number"
         ? response.activeTabId
-        : (tabs.find(
-            (tab) =>
-              tab.active &&
-              (currentWindowId === null || tab.windowId === currentWindowId) &&
-              typeof tab.id === "number",
-          )?.id ?? getActiveTabId(tabs));
+        : getActiveTabId(tabs, currentWindowId);
     return {
       tabs,
       groups,

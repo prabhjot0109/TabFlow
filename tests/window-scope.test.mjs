@@ -7,6 +7,7 @@ import {
   getInitialSelectedIndex,
   getScopedTabs,
   isCrossWindowTab,
+  isCurrentActiveTab,
   isTabMediaCandidate,
   shouldShowWindowToggle,
   sortTabsPinnedFirst,
@@ -225,6 +226,20 @@ test("getInitialSelectedIndex selects second tab when current tab is first", () 
   assert.equal(getInitialSelectedIndex([{ id: 10 }, { id: 20 }], 20), 0);
   assert.equal(getInitialSelectedIndex([{ id: 10 }], 10), 0);
   assert.equal(getInitialSelectedIndex([], 10), 0);
+});
+
+test("isCurrentActiveTab marks only the activeTabId when known in multi-window lists", () => {
+  const win1Active = { id: 1, active: true };
+  const win2Active = { id: 3, active: true };
+  const inactive = { id: 2, active: false };
+
+  assert.equal(isCurrentActiveTab(win1Active, 1), true);
+  assert.equal(isCurrentActiveTab(win2Active, 1), false);
+  assert.equal(isCurrentActiveTab(inactive, 1), false);
+
+  // Fallback when activeTabId is unknown
+  assert.equal(isCurrentActiveTab(win1Active, null), true);
+  assert.equal(isCurrentActiveTab(inactive, null), false);
 });
 
 test("getGroupColor and withAlpha resolve Chrome group colors", () => {

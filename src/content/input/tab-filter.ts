@@ -24,6 +24,16 @@ export function isCrossWindowTab(
   );
 }
 
+export function isCurrentActiveTab(
+  tab: Pick<Tab, "id" | "active">,
+  activeTabId: number | null | undefined,
+): boolean {
+  if (typeof activeTabId === "number") {
+    return tab.id === activeTabId;
+  }
+  return Boolean(tab.active);
+}
+
 export function getScopedTabs(allTabs: Tab[], windowScope: WindowScope): Tab[] {
   if (windowScope === "all") {
     return allTabs;

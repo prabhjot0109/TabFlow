@@ -175,24 +175,6 @@ function mapTabsWithPreviews(
   });
 }
 
-async function getSortedWindowTabs(windowId: number): Promise<TabWithId[]> {
-  const tabs = await chrome.tabs.query({ windowId });
-  const tabsWithIds = tabs.filter(
-    (tab): tab is TabWithId => typeof tab.id === "number",
-  );
-
-  return tabTracker.sortTabsByRecent(tabsWithIds);
-}
-
-export async function buildTabsForWindow(
-  windowId: number,
-  screenshotCache: LRUCache,
-  options: BuildTabsOptions = {},
-): Promise<Tab[]> {
-  const sortedTabs = await getSortedWindowTabs(windowId);
-  return mapTabsWithPreviews(sortedTabs, screenshotCache, options);
-}
-
 export async function buildGroupsForWindow(windowId?: number): Promise<Group[]> {
   if (!chrome.tabGroups) {
     return [];
@@ -213,16 +195,19 @@ export async function buildGroupsForWindow(windowId?: number): Promise<Group[]> 
   }
 }
 
-export async function buildFlowPayload(
-  windowId: number,
-  screenshotCache: LRUCache,
-  options: Pick<BuildTabsOptions, "recordCacheMetrics"> = {},
-): Promise<{
+export type MultiWindowPayload = {
   tabs: Tab[];
   groups: Group[];
   currentWindowId: number;
   windows: WindowInfo[];
-}> {
+};
+
+async function buildMultiWindowPayload(
+  windowId: number,
+  screenshotCache: LRUCache,
+  sortTabs: (tabs: TabWithId[]) => TabWithId[],
+  options: Pick<BuildTabsOptions, "recordCacheMetrics"> = {},
+): Promise<MultiWindowPayload> {
   const [normalWindows, queriedTabs, groups] = await Promise.all([
     chrome.windows
       .getAll({ populate: false, windowTypes: ["normal"] })
@@ -245,7 +230,7 @@ export async function buildFlowPayload(
       normalWindowIds.has(tab.windowId),
   );
 
-  const sortedTabs = tabTracker.sortTabsForFlow(tabsWithIds);
+  const sortedTabs = sortTabs(tabsWithIds);
   const windows = buildWindowInfos(normalWindows, windowId, sortedTabs);
   const windowLabelMap = new Map<number, string>(
     windows.map((win) => [win.id, win.shortLabel]),
@@ -261,15 +246,26 @@ export async function buildFlowPayload(
   return { tabs, groups, currentWindowId: windowId, windows };
 }
 
+export async function buildFlowPayload(
+  windowId: number,
+  screenshotCache: LRUCache,
+  options: Pick<BuildTabsOptions, "recordCacheMetrics"> = {},
+): Promise<MultiWindowPayload> {
+  return buildMultiWindowPayload(
+    windowId,
+    screenshotCache,
+    tabTracker.sortTabsForFlow,
+    options,
+  );
+}
+
 export async function buildQuickSwitchPayload(
   windowId: number,
   screenshotCache: LRUCache,
-): Promise<{ tabs: Tab[]; groups: Group[] }> {
-  const [tabs, groups] = await Promise.all([
-    buildTabsForWindow(windowId, screenshotCache, {
-      includeScreenshots: true,
-    }),
-    buildGroupsForWindow(windowId),
-  ]);
-  return { tabs, groups };
+): Promise<MultiWindowPayload> {
+  return buildMultiWindowPayload(
+    windowId,
+    screenshotCache,
+    tabTracker.sortTabsByRecent,
+  );
 }

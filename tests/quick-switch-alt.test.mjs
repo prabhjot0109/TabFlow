@@ -10,7 +10,6 @@ import {
   shouldCommitOnQuickSwitchPointer,
   shouldObserveAltDownFromKeyEvent,
   shouldObserveAltUpFromKeyUp,
-  shouldStartUntrackedAltAutoCommit,
 } from "../src/content/input/quick-switch-alt.ts";
 
 test("recognizes Alt release from key, code, or keyCode", () => {
@@ -56,6 +55,14 @@ test("recovers a missed Alt release from a later non-navigation keydown", () => 
   );
   assert.equal(
     shouldCommitOnQuickSwitchKeyDown({ key: "Enter", altKey: false }, true),
+    false,
+  );
+  assert.equal(
+    shouldCommitOnQuickSwitchKeyDown({ key: "Tab", altKey: false }, true),
+    false,
+  );
+  assert.equal(
+    shouldCommitOnQuickSwitchKeyDown({ key: "Delete", altKey: false }, true),
     false,
   );
 });
@@ -118,41 +125,6 @@ test("observes Alt held/released from modifier state even without Alt key event"
   );
   assert.equal(
     shouldObserveAltUpFromKeyUp({ key: "q", altKey: false }, false),
-    false,
-  );
-});
-
-test("starts untracked Alt auto-commit only when invoked via Alt without observed Alt state", () => {
-  assert.equal(
-    shouldStartUntrackedAltAutoCommit({
-      invokedViaAltShortcut: true,
-      altHeld: false,
-      releasedBeforeShow: false,
-    }),
-    true,
-  );
-  assert.equal(
-    shouldStartUntrackedAltAutoCommit({
-      invokedViaAltShortcut: true,
-      altHeld: true,
-      releasedBeforeShow: false,
-    }),
-    false,
-  );
-  assert.equal(
-    shouldStartUntrackedAltAutoCommit({
-      invokedViaAltShortcut: true,
-      altHeld: false,
-      releasedBeforeShow: true,
-    }),
-    false,
-  );
-  assert.equal(
-    shouldStartUntrackedAltAutoCommit({
-      invokedViaAltShortcut: false,
-      altHeld: false,
-      releasedBeforeShow: false,
-    }),
     false,
   );
 });

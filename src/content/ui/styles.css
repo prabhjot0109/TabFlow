@@ -48,6 +48,15 @@
   --card-bg: rgba(255, 255, 255, 0.045);
   --card-hover: rgba(255, 255, 255, 0.085);
   --card-selected: rgba(255, 255, 255, 0.14);
+  --group-ink-base: #ffffff;
+  --group-ink-mix: 88%;
+  --group-bg-mix: 15%;
+  --group-bg-hover-mix: 22%;
+  --group-bg-selected-mix: 26%;
+  --group-border-mix: 56%;
+  --group-border-hover-mix: 78%;
+  --group-pill-bg-mix: 20%;
+  --group-pill-border-mix: 52%;
   --bar-bg: rgba(0, 0, 0, 0.16);
   --notice-bg: rgba(245, 179, 66, 0.11);
   --notice-border: rgba(245, 179, 66, 0.26);
@@ -138,6 +147,15 @@
   --card-bg: #f2f2f5;
   --card-hover: #f7f7fa;
   --card-selected: #dfdfe5;
+  --group-ink-base: #1d1d1f;
+  --group-ink-mix: 62%;
+  --group-bg-mix: 14%;
+  --group-bg-hover-mix: 20%;
+  --group-bg-selected-mix: 24%;
+  --group-border-mix: 68%;
+  --group-border-hover-mix: 88%;
+  --group-pill-bg-mix: 18%;
+  --group-pill-border-mix: 54%;
   --bar-bg: rgba(0, 0, 0, 0.05);
   --notice-bg: rgba(217, 119, 6, 0.11);
   --notice-border: rgba(217, 119, 6, 0.28);
@@ -183,6 +201,15 @@
     --card-bg: #f2f2f5;
     --card-hover: #f7f7fa;
     --card-selected: #dfdfe5;
+    --group-ink-base: #1d1d1f;
+    --group-ink-mix: 62%;
+    --group-bg-mix: 14%;
+    --group-bg-hover-mix: 20%;
+    --group-bg-selected-mix: 24%;
+    --group-border-mix: 68%;
+    --group-border-hover-mix: 88%;
+    --group-pill-bg-mix: 18%;
+    --group-pill-border-mix: 54%;
     --bar-bg: rgba(0, 0, 0, 0.05);
     --notice-bg: rgba(217, 119, 6, 0.11);
     --notice-border: rgba(217, 119, 6, 0.28);
@@ -992,6 +1019,65 @@
   z-index: 20 !important;
 }
 
+.tab-card.has-group {
+  --group-ink: color-mix(
+    in srgb,
+    var(--group-color) var(--group-ink-mix),
+    var(--group-ink-base)
+  );
+  background: color-mix(
+    in srgb,
+    var(--group-color) var(--group-bg-mix),
+    var(--card-bg)
+  );
+  border-color: color-mix(
+    in srgb,
+    var(--group-color) var(--group-border-mix),
+    var(--border-subtle)
+  );
+}
+
+.tab-card.has-group:hover {
+  background: color-mix(
+    in srgb,
+    var(--group-color) var(--group-bg-hover-mix),
+    var(--card-hover)
+  );
+  border-color: color-mix(
+    in srgb,
+    var(--group-color) var(--group-border-hover-mix),
+    transparent
+  );
+}
+
+.tab-card.has-group.selected {
+  background: color-mix(
+    in srgb,
+    var(--group-color) var(--group-bg-selected-mix),
+    var(--card-selected)
+  ) !important;
+  border-color: color-mix(
+    in srgb,
+    var(--group-color) 88%,
+    var(--accent)
+  ) !important;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--group-color) 76%, var(--accent)),
+    0 0 0 3px color-mix(in srgb, var(--group-color) 28%, transparent) !important;
+}
+
+.tab-card.has-group.has-favicon .favicon-tile {
+  background: color-mix(in srgb, var(--group-color) 16%, var(--bg-glass));
+}
+
+.tab-card.has-group .favicon-letter {
+  border-color: color-mix(
+    in srgb,
+    var(--group-color) 48%,
+    var(--border-subtle)
+  );
+}
+
 /* Pinned indicator badge (compact icon pill in grid, text+icon pill in list) */
 .tab-pin-badge {
   position: absolute;
@@ -1212,18 +1298,46 @@
 .group-pill {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  max-width: 88px;
   margin-left: 4px;
   padding: 2px 6px;
   border-radius: var(--radius-full);
-  background: var(--group-pill-bg, var(--bg-glass));
-  color: var(--group-pill-color, var(--text-primary));
+  background: color-mix(
+    in srgb,
+    var(--group-color, var(--text-primary)) var(--group-pill-bg-mix, 20%),
+    transparent
+  );
+  color: var(--group-ink, var(--text-primary));
   font-size: 10px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.1;
   white-space: nowrap;
   flex-shrink: 0;
   border: 1px solid
-    color-mix(in srgb, var(--group-pill-color, currentColor) 42%, transparent);
+    color-mix(
+      in srgb,
+      var(--group-color, currentColor) var(--group-pill-border-mix, 48%),
+      transparent
+    );
+}
+
+.tab-flow-grid:is(.list-view, .recent-mode, .search-mode) .group-pill {
+  max-width: 148px;
+}
+
+.group-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--group-color, currentColor);
+  flex-shrink: 0;
+}
+
+.group-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .window-badge,
@@ -1243,6 +1357,16 @@
   background: var(--bg-glass);
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
+}
+
+.window-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-card.other-window .window-badge {
+  color: var(--text-secondary);
+  border-color: var(--border-hover);
+  background: var(--bg-glass-hover);
 }
 
 .recent-window-badge,
@@ -2377,7 +2501,12 @@ kbd {
 }
 
 .quick-switch-grid .tab-card.current-tab {
-  opacity: 0.65;
+  opacity: 0.58;
+}
+
+.quick-switch-grid .tab-card.current-tab:hover,
+.quick-switch-grid .tab-card.current-tab.selected {
+  opacity: 1;
 }
 
 .quick-switch-grid.list-view .tab-card.current-tab::after {

@@ -3,11 +3,12 @@ import { type ResolvedCommand } from "../input/commands";
 import {
   findDuplicateTabs,
   isCrossWindowTab,
+  isCurrentActiveTab,
   isTabMediaCandidate,
 } from "../input/tab-filter";
 import { syncPanelDensity } from "./panel-layout";
 import { formatRelativeTime } from "../../shared/time";
-import { getGroupColor, withAlpha } from "../../shared/colors";
+import { getGroupColor } from "../../shared/colors";
 import {
   cloneSVG,
   createCloseIcon,
@@ -567,7 +568,9 @@ export function createTabCard(
   if (tab.pinned) classList.add("pinned");
   if (isRecentItem) classList.add("recent-item");
   if (tab.source) classList.add("launcher-item");
-  if (markCurrent && tab.active) classList.add("current-tab");
+  if (markCurrent && isCurrentActiveTab(tab, state.activeTabId)) {
+    classList.add("current-tab");
+  }
   if (isOtherWindow) {
     classList.add("other-window");
     if (typeof tab.windowId === "number") {
@@ -585,8 +588,9 @@ export function createTabCard(
     if (group) {
       groupColor = getGroupColor(group.color);
       groupTitle = group.title || "Group";
+      classList.add("has-group");
       tabCard.dataset.groupId = String(group.id);
-      tabCard.style.background = withAlpha(groupColor, "12");
+      tabCard.style.setProperty("--group-color", groupColor);
     }
   }
 
@@ -663,9 +667,15 @@ export function createTabCard(
     const header = tabCard.querySelector(".tab-header") as HTMLElement;
     const pill = document.createElement("span");
     pill.className = "group-pill";
-    pill.textContent = groupTitle;
-    pill.style.setProperty("--group-pill-color", groupColor);
-    pill.style.setProperty("--group-pill-bg", withAlpha(groupColor, "26"));
+    pill.title = groupTitle;
+    const dot = document.createElement("span");
+    dot.className = "group-pill-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.className = "group-pill-label";
+    label.textContent = groupTitle;
+    pill.appendChild(dot);
+    pill.appendChild(label);
     header.appendChild(pill);
   }
 

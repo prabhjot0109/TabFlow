@@ -790,12 +790,6 @@ export async function handleMessage(
             currentWindowId,
             windows,
           } = await buildFlowPayload(targetWindowId, screenshotCache);
-          const activeTab = tabsData.find(
-            (tab) =>
-              tab.active &&
-              tab.windowId === currentWindowId &&
-              typeof tab.id === "number",
-          );
 
           sendResponse({
             success: true,
@@ -803,7 +797,7 @@ export async function handleMessage(
             groups: groupsData,
             currentWindowId,
             windows,
-            activeTabId: activeTab?.id ?? null,
+            activeTabId: findActiveTabIdForWindow(tabsData, currentWindowId),
           });
         } catch (error: unknown) {
           console.error("[ERROR] Failed to get tabs for Flow:", error);
@@ -823,16 +817,21 @@ export async function handleMessage(
             return;
           }
 
-          const { tabs: tabsData, groups: groupsData } = await buildQuickSwitchPayload(
-            targetWindowId,
-            screenshotCache,
-          );
+          const {
+            tabs: tabsData,
+            groups: groupsData,
+            currentWindowId,
+            windows,
+          } = await buildQuickSwitchPayload(targetWindowId, screenshotCache);
           const invokedViaAltShortcut = await isQuickSwitchAltCommand();
 
           sendResponse({
             success: true,
             tabs: tabsData,
             groups: groupsData,
+            currentWindowId,
+            windows,
+            activeTabId: findActiveTabIdForWindow(tabsData, currentWindowId),
             invokedViaAltShortcut,
           });
         } catch (error: unknown) {
@@ -849,6 +848,17 @@ export async function handleMessage(
     console.error(`[ERROR] Message handler failed:`, error);
     sendResponse({ success: false, error: getErrorMessage(error) });
   }
+}
+
+function findActiveTabIdForWindow(
+  tabs: ReadonlyArray<{ id?: number; windowId?: number; active?: boolean }>,
+  windowId: number,
+): number | null {
+  const activeTab = tabs.find(
+    (tab) =>
+      tab.active && tab.windowId === windowId && typeof tab.id === "number",
+  );
+  return activeTab?.id ?? null;
 }
 
 async function openUrlInTargetWindow(

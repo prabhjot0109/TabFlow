@@ -29,9 +29,20 @@ export function closePopupWindowSoon(): void {
   }, 0);
 }
 
-export function getActiveTabId<T extends { active?: boolean; id?: number | null }>(
-  tabs: T[],
-): number | null {
+export function getActiveTabId<
+  T extends { active?: boolean; id?: number | null; windowId?: number },
+>(tabs: T[], preferredWindowId?: number | null): number | null {
+  if (typeof preferredWindowId === "number") {
+    const windowActive = tabs.find(
+      (tab) =>
+        tab.active &&
+        tab.windowId === preferredWindowId &&
+        typeof tab.id === "number",
+    );
+    if (typeof windowActive?.id === "number") {
+      return windowActive.id;
+    }
+  }
   const activeTab = tabs.find((tab) => tab.active && typeof tab.id === "number");
   return typeof activeTab?.id === "number" ? activeTab.id : null;
 }

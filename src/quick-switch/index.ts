@@ -12,7 +12,7 @@ import {
   setQuickSwitchCloseHandler,
 } from "../content/ui/quick-switch";
 import { state } from "../content/state";
-import type { Group, Tab } from "../shared/types";
+import type { Group, Tab, WindowInfo } from "../shared/types";
 import {
   closePopupWindowSoon,
   getActiveTabId,
@@ -23,6 +23,8 @@ type QuickSwitchPayload = {
   tabs: Tab[];
   groups: Group[];
   activeTabId: number | null;
+  currentWindowId?: number | null;
+  windows?: WindowInfo[];
   invokedViaAltShortcut: boolean;
 };
 
@@ -108,10 +110,25 @@ async function requestTabsFromBackground(): Promise<QuickSwitchPayload | null> {
       return null;
     }
 
+    const tabs = response.tabs as Tab[];
+    const currentWindowId =
+      typeof response.currentWindowId === "number"
+        ? response.currentWindowId
+        : null;
+    const windows = (
+      Array.isArray(response.windows) ? response.windows : []
+    ) as WindowInfo[];
+    const activeTabId =
+      typeof response.activeTabId === "number"
+        ? response.activeTabId
+        : getActiveTabId(tabs, currentWindowId);
+
     return {
-      tabs: response.tabs as Tab[],
+      tabs,
       groups: (Array.isArray(response.groups) ? response.groups : []) as Group[],
-      activeTabId: getActiveTabId(response.tabs as Tab[]),
+      activeTabId,
+      currentWindowId,
+      windows,
       invokedViaAltShortcut:
         typeof response.invokedViaAltShortcut === "boolean"
           ? response.invokedViaAltShortcut
@@ -129,6 +146,8 @@ function parseStoredQuickSwitchPayload(stored: unknown): QuickSwitchPayload | nu
         tabs?: Tab[];
         groups?: Group[];
         activeTabId?: number;
+        currentWindowId?: number;
+        windows?: WindowInfo[];
         invokedViaAltShortcut?: boolean;
       }
     | undefined;
@@ -141,13 +160,22 @@ function parseStoredQuickSwitchPayload(stored: unknown): QuickSwitchPayload | nu
     return null;
   }
 
+  const currentWindowId =
+    typeof quickSwitchState.currentWindowId === "number"
+      ? quickSwitchState.currentWindowId
+      : null;
+
   return {
     tabs: quickSwitchState.tabs,
     groups: Array.isArray(quickSwitchState.groups) ? quickSwitchState.groups : [],
     activeTabId:
       typeof quickSwitchState.activeTabId === "number"
         ? quickSwitchState.activeTabId
-        : getActiveTabId(quickSwitchState.tabs),
+        : getActiveTabId(quickSwitchState.tabs, currentWindowId),
+    currentWindowId,
+    windows: Array.isArray(quickSwitchState.windows)
+      ? quickSwitchState.windows
+      : [],
     invokedViaAltShortcut:
       typeof quickSwitchState.invokedViaAltShortcut === "boolean"
         ? quickSwitchState.invokedViaAltShortcut
@@ -170,12 +198,14 @@ async function initialize(): Promise<void> {
     render: async (payload) => {
       await showQuickSwitch(payload.tabs, payload.activeTabId, payload.groups, {
         invokedViaAltShortcut: payload.invokedViaAltShortcut,
+        currentWindowId: payload.currentWindowId,
+        windows: payload.windows,
       });
     },
     cycleAction: {
       action: "QuickSwitchPopupCycleNext",
       onCycle: () => {
-        advanceQuickSwitchSelection(1, { fromShortcutCycle: true });
+        advanceQuickSwitchSelection(1);
       },
     },
   });
